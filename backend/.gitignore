@@ -5,3 +5,4 @@ google-credentials.json
 .DS_Store
 dist/
 build/
+config/vertex-credentials.json
