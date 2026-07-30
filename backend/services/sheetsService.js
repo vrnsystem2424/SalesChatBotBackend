@@ -1,123 +1,3 @@
-// const { sheets, spreadsheetId } = require('../config/googleSheet');
-
-// // Get sheet name (default: Sheet1)
-// const SHEET_NAME = 'Leads';
-
-// // ────────────────────────────────────────────────
-// // ✅ ADD LEAD TO GOOGLE SHEET
-// // ────────────────────────────────────────────────
-// async function addLeadToSheet(leadData) {
-//   try {
-//     if (!spreadsheetId) {
-//       console.error('❌ SPREADSHEET_ID not set in .env');
-//       return false;
-//     }
-    
-//     // Prepare row data
-//     const row = [
-//       leadData.timestamp || new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }),
-//       leadData.name || 'N/A',
-//       leadData.phone || 'N/A',
-//       leadData.interest || 'N/A',
-//       leadData.project || 'N/A',
-//       leadData.visitDate || 'N/A',
-//       leadData.visitTime || 'N/A',
-//       leadData.location || 'N/A',
-//       leadData.notes || ''
-//     ];
-    
-//     // Append to sheet
-//     const response = await sheets.spreadsheets.values.append({
-//       spreadsheetId: spreadsheetId,
-//       range: `${SHEET_NAME}!A:I`,
-//       valueInputOption: 'USER_ENTERED',
-//       insertDataOption: 'INSERT_ROWS',
-//       requestBody: {
-//         values: [row]
-//       }
-//     });
-    
-//     console.log('✅ Lead added to Google Sheet!');
-//     console.log(`   ${leadData.name} | ${leadData.project} | ${leadData.visitDate}`);
-//     return true;
-    
-//   } catch (err) {
-//     console.error('❌ Add to Sheet Error:', err.message);
-//     if (err.message.includes('permission') || err.message.includes('403')) {
-//       console.error('💡 TIP: Share sheet with service account email!');
-//     }
-//     if (err.message.includes('not found') || err.message.includes('404')) {
-//       console.error('💡 TIP: Check SPREADSHEET_ID in .env');
-//     }
-//     return false;
-//   }
-// }
-
-// // ────────────────────────────────────────────────
-// // ✅ CHECK DUPLICATE
-// // ────────────────────────────────────────────────
-// async function isLeadDuplicate(phone, visitDate, visitTime) {
-//   try {
-//     if (!spreadsheetId) return false;
-    
-//     const response = await sheets.spreadsheets.values.get({
-//       spreadsheetId: spreadsheetId,
-//       range: `${SHEET_NAME}!A:I`,
-//     });
-    
-//     const rows = response.data.values || [];
-//     const recentRows = rows.slice(-20);
-    
-//     for (const row of recentRows) {
-//       if (row[2] === phone && row[5] === visitDate && row[6] === visitTime) {
-//         console.log(`⚠️ Duplicate lead detected for ${phone}`);
-//         return true;
-//       }
-//     }
-//     return false;
-//   } catch (err) {
-//     console.error('❌ Duplicate check error:', err.message);
-//     return false;
-//   }
-// }
-
-// // ────────────────────────────────────────────────
-// // ✅ TEST CONNECTION
-// // ────────────────────────────────────────────────
-// async function testConnection() {
-//   try {
-//     if (!spreadsheetId) {
-//       console.error('❌ SPREADSHEET_ID not set in .env');
-//       return false;
-//     }
-    
-//     const response = await sheets.spreadsheets.get({
-//       spreadsheetId: spreadsheetId,
-//     });
-    
-//     console.log('✅ Google Sheet Connection OK!');
-//     console.log(`   Sheet Title: ${response.data.properties.title}`);
-//     console.log(`   Sheet ID: ${spreadsheetId}`);
-//     console.log(`   Worksheet: ${SHEET_NAME}`);
-//     return true;
-//   } catch (err) {
-//     console.error('❌ Sheet Connection Failed:', err.message);
-//     if (err.message.includes('permission') || err.message.includes('403')) {
-//       console.error('💡 Share sheet with service account email as Editor');
-//     }
-//     return false;
-//   }
-// }
-
-// module.exports = {
-//   addLeadToSheet,
-//   isLeadDuplicate,
-//   testConnection
-// };
-
-
-
-
 const { sheets, spreadsheetId } = require('../config/googleSheet');
 
 const SHEET_NAME = 'Leads';
@@ -244,6 +124,7 @@ async function createNewLead(phoneNumber, name, firstMessage) {
 
 // ────────────────────────────────────────────────
 // 🆕 STEP 2 & 3: UPDATE LEAD DATA (any field)
+// ✅ FIXED: Now properly updates project/interest/budget when they change
 // ────────────────────────────────────────────────
 async function updateLead(phoneNumber, updates) {
   try {
@@ -271,16 +152,21 @@ async function updateLead(phoneNumber, updates) {
 
     const updatePromises = [];
 
-    // Update only provided fields (skip if already has value, unless forced)
+    // Update provided fields
     for (const [key, value] of Object.entries(updates)) {
       if (!value || !columnMap[key]) continue;
 
       const { col, index } = columnMap[key];
       const currentValue = currentData[index] || '';
 
-      // Update if empty OR if it's status/visitDate/visitTime (always update)
-      const alwaysUpdate = ['status', 'visitDate', 'visitTime'].includes(key);
+      // ✅ FIX: These fields can change over conversation, always update
+      const alwaysUpdate = ['status', 'visitDate', 'visitTime', 'project', 'interest', 'budget'].includes(key);
       const nameForceUpdate = key === 'name' && (currentValue === 'Unknown' || !currentValue);
+
+      // ✅ Skip API call if same value (save Google API quota)
+      if (String(currentValue).trim() === String(value).trim()) {
+        continue;
+      }
 
       if (!currentValue || alwaysUpdate || nameForceUpdate) {
         updatePromises.push(
@@ -329,8 +215,10 @@ async function autoUpdateStatus(phoneNumber) {
     const data = existing.data;
     const currentStatus = data[8] || '';
     
-    // Agar already "Site Visit Scheduled" hai to touch mat karo
-    if (currentStatus.includes('Site Visit')) return true;
+    // Agar already "Site Visit Scheduled" ya "Hot Lead - BDM Approved" hai to touch mat karo
+    if (currentStatus.includes('Site Visit') || currentStatus.includes('BDM Approved')) {
+      return true;
+    }
 
     const hasVisitDate = data[6] && data[6].trim() !== '';
     const hasVisitTime = data[7] && data[7].trim() !== '';
@@ -380,8 +268,8 @@ async function markColdLeads() {
       const status = rows[i][8] || '';
       const lastActivity = rows[i][9];
 
-      // Skip if already Cold or Site Visit Scheduled
-      if (status.includes('Cold') || status.includes('Site Visit')) continue;
+      // Skip if already Cold, Site Visit Scheduled, or BDM Approved
+      if (status.includes('Cold') || status.includes('Site Visit') || status.includes('BDM Approved')) continue;
       if (!lastActivity) continue;
 
       const lastTime = new Date(lastActivity);
@@ -429,7 +317,7 @@ async function testConnection() {
 
 module.exports = {
   createNewLead,        // 🆕 First msg → new row
-  updateLead,           // 🆕 Any field update
+  updateLead,           // 🆕 Any field update (FIXED)
   autoUpdateStatus,     // 🆕 Status auto-update
   markColdLeads,        // 🆕 24hr inactive
   findLeadRowByPhone,
