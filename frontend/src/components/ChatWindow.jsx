@@ -1,144 +1,157 @@
+import React from 'react';
+import { Send, Phone, MoreVertical, Paperclip, Bot, Sparkles, ShieldCheck } from 'lucide-react';
 
-import { useTheme } from '../context/ThemeContext';
+const ChatWindow = ({ 
+  activePhone, 
+  activeConvo, 
+  messages = [], 
+  input, 
+  onInput, 
+  onSend, 
+  messagesEndRef 
+}) => {
 
-export default function ChatWindow({ activePhone, activeConvo, messages, input, onInput, onSend, messagesEndRef }) {
-  const { theme, mode } = useTheme();
+  const handleFormSubmit = (e) => {
+    e.preventDefault();
+    if (onSend) onSend(e);
+  };
 
+  // Jab koi chat select NA ho
   if (!activePhone) {
     return (
-      <div style={{
-        flex: 1, display: 'flex', flexDirection: 'column',
-        alignItems: 'center', justifyContent: 'center',
-        background: mode === 'dark' ? '#0d1117' : '#f0ece4'
-      }}>
-        <div style={{ fontSize: 56 }}>💬</div>
-        <div style={{ color: theme.text, fontSize: 20, marginTop: 16, fontWeight: 500 }}>
-          WhatsApp CRM
-        </div>
-        <div style={{ color: theme.textMuted, fontSize: 14, marginTop: 8 }}>
-          Select a conversation to start
+      <div className="empty-chat-state">
+        <div className="empty-content">
+          <div className="empty-icon-box">
+            <Bot size={40} className="bot-glow" />
+          </div>
+          <h3>WhatsApp CRM Workspace</h3>
+          <p>Select a conversation from the left sidebar to view messages, interact with leads, or manage AI responses.</p>
+          
+          <div className="quick-tips">
+            <div className="tip-card">
+              <Sparkles size={18} />
+              <span>AI Auto-Reply active for instant brochure sharing</span>
+            </div>
+            <div className="tip-card">
+              <ShieldCheck size={18} />
+              <span>Verified WhatsApp Business API Connected</span>
+            </div>
+          </div>
         </div>
       </div>
     );
   }
 
-  return (
-    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, height: '100%', overflow: 'hidden' }}>
+  // Proper Name and Phone Extraction
+  const displayName = activeConvo?.name || activeConvo?.customerName || activeConvo?.contactName || activeConvo?.pushName || activeConvo?.userName || activeConvo?.leadName || activePhone;
+  const displayPhone = activeConvo?.phone || activeConvo?.customerPhone || activeConvo?.phoneNumber || activeConvo?.waId || activeConvo?.userPhone || activePhone;
 
-      {/* Header */}
-      <div style={{
-        padding: '10px 16px', background: theme.surface,
-        display: 'flex', alignItems: 'center', gap: 12,
-        borderBottom: `1px solid ${theme.border}`, flexShrink: 0
-      }}>
-        <div style={{
-          width: 38, height: 38, borderRadius: '50%',
-          background: '#00a884', display: 'flex',
-          alignItems: 'center', justifyContent: 'center',
-          color: '#fff', fontWeight: 700, fontSize: 15, flexShrink: 0
-        }}>
-          {(activeConvo?.contactName || activePhone)[0].toUpperCase()}
-        </div>
-        <div>
-          <div style={{ color: theme.text, fontWeight: 600, fontSize: 15 }}>
-            {activeConvo?.contactName || activePhone}
+  return (
+    <div className="chat-window-container">
+      {/* Top Header */}
+      <div className="chat-window-header">
+        <div className="chat-user-details">
+          <div className="avatar-circle small">
+            {String(displayName).charAt(0).toUpperCase()}
           </div>
-          <div style={{ color: theme.textMuted, fontSize: 12 }}>{activePhone}</div>
+          <div>
+            <h4>{displayName}</h4>
+            <span className="user-phone">{displayPhone}</span>
+          </div>
+        </div>
+
+        <div className="chat-header-actions">
+          <button className="icon-action-btn" title="Call Contact">
+            <Phone size={18} />
+          </button>
+          <button className="icon-action-btn" title="More Options">
+            <MoreVertical size={18} />
+          </button>
         </div>
       </div>
 
-      {/* Messages — scrollable */}
-      <div style={{
-        flex: 1,
-        overflowY: 'auto',
-        overflowX: 'hidden',
-        padding: '16px 5%',
-        background: mode === 'dark' ? '#0d1117' : '#f0ece4',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 6,
-        // Custom scrollbar
-        scrollbarWidth: 'thin',
-        scrollbarColor: mode === 'dark' ? '#2a3744 transparent' : '#c0c8d0 transparent',
-      }}>
-        {messages.length === 0 && (
-          <div style={{ color: theme.textMuted, textAlign: 'center', marginTop: 40, fontSize: 14 }}>
-            No messages yet
+      {/* Message List */}
+      <div className="messages-feed">
+        {messages.length === 0 ? (
+          <div style={{ textAlign: 'center', color: 'var(--text-secondary)', marginTop: '40px', fontSize: '13px' }}>
+            No messages in this chat yet.
           </div>
+        ) : (
+          messages.map((msg, index) => {
+            // Comprehensive Outgoing / AI Check
+            const senderLower = String(msg.sender || '').toLowerCase();
+            const roleLower = String(msg.role || '').toLowerCase();
+            const typeLower = String(msg.type || '').toLowerCase();
+            const dirLower = String(msg.direction || '').toLowerCase();
+
+            const isOutgoing = 
+              msg.fromMe === true ||
+              msg.isOutgoing === true ||
+              roleLower === 'assistant' ||
+              roleLower === 'model' ||
+              roleLower === 'system' ||
+              senderLower === 'agent' ||
+              senderLower === 'bot' ||
+              senderLower === 'assistant' ||
+              senderLower === 'me' ||
+              senderLower === 'system' ||
+              dirLower === 'outgoing' ||
+              dirLower === 'outbound' ||
+              typeLower === 'outbound' ||
+              typeLower === 'sent' ||
+              Boolean(msg.isAI) ||
+              Boolean(msg.aiResponse);
+
+            const isAI = Boolean(msg.isAI) || roleLower === 'assistant' || senderLower === 'bot' || roleLower === 'model';
+            const text = msg.text || msg.body || msg.message || msg.content || '';
+            
+            let timeStr = '';
+            if (msg.time) {
+              timeStr = msg.time;
+            } else if (msg.timestamp || msg.createdAt || msg.updatedAt) {
+              timeStr = new Date(msg.timestamp || msg.createdAt || msg.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            }
+
+            return (
+              <div 
+                key={msg._id || msg.id || index} 
+                className={`message-bubble-wrapper ${isOutgoing ? 'outgoing' : 'incoming'}`}
+              >
+                <div className="message-bubble">
+                  {isAI && (
+                    <div className="ai-tag">
+                      <Sparkles size={12} /> AI Response
+                    </div>
+                  )}
+                  <p>{text}</p>
+                  {timeStr && <span className="msg-time">{timeStr}</span>}
+                </div>
+              </div>
+            );
+          })
         )}
-        {messages.map(m => (
-          <div key={m._id} style={{
-            display: 'flex',
-            justifyContent: m.direction === 'outbound' ? 'flex-end' : 'flex-start'
-          }}>
-            <div style={{
-              maxWidth: '68%',
-              padding: '9px 13px',
-              borderRadius: m.direction === 'outbound'
-                ? '14px 3px 14px 14px'
-                : '3px 14px 14px 14px',
-              background: m.direction === 'outbound'
-                ? (mode === 'dark' ? '#005c4b' : '#d9fdd3')
-                : (mode === 'dark' ? '#1f2c38' : '#ffffff'),
-              color: mode === 'dark' ? '#e8edf2' : '#0f1a2a',
-              fontSize: 14, lineHeight: 1.6,
-              boxShadow: mode === 'dark'
-                ? '0 1px 4px rgba(0,0,0,0.4)'
-                : '0 1px 3px rgba(0,0,0,0.1)',
-            }}>
-              <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-                {m.content}
-              </div>
-              <div style={{
-                fontSize: 11, marginTop: 5,
-                textAlign: 'right',
-                color: mode === 'dark' ? '#8696a0' : '#667781',
-                display: 'flex', justifyContent: 'flex-end',
-                alignItems: 'center', gap: 4
-              }}>
-                {new Date(m.timestamp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
-                {m.direction === 'outbound' && (
-                  <span style={{ color: '#53bdeb', fontSize: 13 }}>✓✓</span>
-                )}
-              </div>
-            </div>
-          </div>
-        ))}
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Input */}
-      <div style={{
-        padding: '10px 12px',
-        background: mode === 'dark' ? '#1a2028' : '#f0f2f5',
-        display: 'flex', gap: 8, alignItems: 'center',
-        borderTop: `1px solid ${theme.border}`, flexShrink: 0
-      }}>
-        <input
-          value={input}
-          onChange={e => onInput(e.target.value)}
-          onKeyDown={e => e.key === 'Enter' && onSend()}
-          placeholder="Type a message..."
-          style={{
-            flex: 1, padding: '10px 16px',
-            borderRadius: 24,
-            border: `1px solid ${theme.border}`,
-            background: mode === 'dark' ? '#2a3744' : '#ffffff',
-            color: theme.text,
-            outline: 'none', fontSize: 15
-          }}
-        />
-        <button onClick={onSend} style={{
-          width: 44, height: 44, borderRadius: '50%',
-          border: 'none', background: '#00a884',
-          cursor: 'pointer', color: '#fff',
-          fontSize: 18, display: 'flex',
-          alignItems: 'center', justifyContent: 'center',
-          flexShrink: 0, boxShadow: '0 2px 8px #00a88440'
-        }}>
-          ➤
-        </button>
+      {/* Bottom Message Input Box */}
+      <div className="chat-input-container">
+        <form onSubmit={handleFormSubmit} className="chat-input-bar">
+          <button type="button" className="attach-btn" title="Attach Media">
+            <Paperclip size={20} />
+          </button>
+          <input 
+            type="text" 
+            placeholder="Type a message..." 
+            value={input || ''}
+            onChange={(e) => onInput && onInput(e.target.value)}
+          />
+          <button type="submit" className="send-btn" title="Send Message">
+            <Send size={18} />
+          </button>
+        </form>
       </div>
     </div>
   );
-}
+};
+
+export default ChatWindow;

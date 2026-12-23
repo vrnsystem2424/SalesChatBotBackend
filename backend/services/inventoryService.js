@@ -1,275 +1,451 @@
 const { sheets } = require('../config/googleSheet');
 
 const INVENTORY_SHEET_ID = process.env.INVENTORY_SHEET_ID;
-const INVENTORY_TAB = process.env.INVENTORY_TAB || 'Inventory';
-const PROJECT_DETAILS_TAB = process.env.PROJECT_DETAILS_TAB || 'Project Details';
-const AMENITIES_TAB = process.env.AMENITIES_TAB || 'Amenities & specification';
+const INVENTORY_TAB = process.env.INVENTORY_TAB || 'MASTER DATABASE';
+const PROJECT_DETAILS_TAB = process.env.PROJECT_DETAILS_TAB || 'All project data';
+const RANGE_END = process.env.SHEET_RANGE_END || 'Z5000'; // was Z500 (rows after 500 were never loaded)
 
-// ────────────────────────────────────────────────
-// CACHE (5 minutes)
-// ────────────────────────────────────────────────
-let inventoryCache = null;
+// 5 minutes cache
+const CACHE_DURATION = 5 * 60 * 1000;
+let masterDatabaseCache = null;
 let projectDetailsCache = null;
-let amenitiesCache = null;
+let parsedCache = null;
 let lastFetchTime = 0;
-const CACHE_DURATION = 5 * 60 * 1000; // 5 minutes
+let inflight = null;
+
+// Size limits for what is sent to Gemini
+const MAX_INFO_CHARS = 14000;
+const MAX_UNIT_CHARS = 14000;
+const MAX_UNIT_ROWS = 150;
+const MAX_CELL_CHARS = 300;
 
 // ────────────────────────────────────────────────
-// ✅ FETCH INVENTORY FROM SHEET
+// SMALL HELPERS
 // ────────────────────────────────────────────────
-async function fetchInventory() {
-  try {
-    const response = await sheets.spreadsheets.values.get({
-      spreadsheetId: INVENTORY_SHEET_ID,
-      range: `${INVENTORY_TAB}!A2:L200`, // Skip header row
-    });
-    
-    const rows = response.data.values || [];
-    
-    // Convert to structured objects
-    const inventory = rows
-      .filter(row => row[0]) // Only rows with data
-      .map(row => ({
-        no: row[0] || '',
-        location: row[1] || '',
-        project: row[2] || '',
-        type: row[3] || '',
-        block: row[4] || '',
-        unitNo: row[5] || '',
-        typeOfUnit: row[6] || '',
-        dimension: row[7] || '',
-        size: row[8] || '',
-        budget: row[9] || '',
-        status: row[10] || '',
-        remarks: row[11] || '',
-      }));
-    
-    console.log(`📦 Fetched ${inventory.length} inventory units`);
-    return inventory;
-  } catch (err) {
-    console.error('❌ Fetch Inventory Error:', err.message);
-    return [];
-  }
+const nk = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const clean = (v) => {
+  const s = String(v ?? '').trim();
+  return /^(blank|n\/a|na|-|—)$/i.test(s) ? '' : s;
+};
+const cut = (s, n = MAX_CELL_CHARS) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+const colIdx = (headers, re) => headers.findIndex((h) => re.test(h));
+
+function parseTable(values) {
+  if (!values || !values.length) return { headers: [], rows: [] };
+  const hi = values.findIndex((r) => (r || []).filter((c) => clean(c)).length >= 3);
+  if (hi < 0) return { headers: [], rows: [] };
+  const headers = (values[hi] || []).map((h, i) => clean(h) || `Col${i + 1}`);
+  const rows = values
+    .slice(hi + 1)
+    .map((r) => headers.map((_, i) => clean(r?.[i])))
+    .filter((r) => r.some(Boolean));
+  return { headers, rows };
 }
 
 // ────────────────────────────────────────────────
-// ✅ FETCH PROJECT DETAILS
+// FETCH BOTH TABS (errors are now logged, not swallowed)
 // ────────────────────────────────────────────────
-async function fetchProjectDetails() {
-  try {
-    const response = await sheets.spreadsheets.values.get({
+let tabTitles = null;
+async function resolveTabTitle(wanted) {
+  if (!tabTitles) {
+    const meta = await sheets.spreadsheets.get({
       spreadsheetId: INVENTORY_SHEET_ID,
-      range: `${PROJECT_DETAILS_TAB}!A2:Z100`,
+      fields: 'sheets.properties.title'
     });
-    
-    const rows = response.data.values || [];
-    console.log(`📋 Fetched ${rows.length} project details rows`);
-    return rows;
-  } catch (err) {
-    console.error('❌ Fetch Project Details Error:', err.message);
-    return [];
+    tabTitles = (meta.data.sheets || []).map((x) => x.properties.title);
+    console.log('📑 Tabs found in sheet:', tabTitles.map((t) => `"${t}"`).join(', '));
+  }
+  const w = nk(wanted);
+  return (
+    tabTitles.find((t) => t === wanted) ||
+    tabTitles.find((t) => nk(t) === w) ||
+    tabTitles.find((t) => nk(t).includes(w) || w.includes(nk(t))) ||
+    null
+  );
+}
+
+async function readTab(tab, previous) {
+  try {
+    const title = await resolveTabTitle(tab);
+    if (!title) {
+      console.error(`❌ Tab '${tab}' not found. Set the exact tab name in .env (INVENTORY_TAB / PROJECT_DETAILS_TAB).`);
+      return previous || [];
+    }
+    const res = await sheets.spreadsheets.values.get({
+      spreadsheetId: INVENTORY_SHEET_ID,
+      range: `'${title.replace(/'/g, "''")}'`
+    });
+    return res.data.values || [];
+  } catch (e) {
+    console.error(`❌ Could not read tab '${tab}':`, e.message);
+    return previous || [];
   }
 }
 
-// ────────────────────────────────────────────────
-// ✅ FETCH AMENITIES
-// ────────────────────────────────────────────────
-async function fetchAmenities() {
-  try {
-    const response = await sheets.spreadsheets.values.get({
-      spreadsheetId: INVENTORY_SHEET_ID,
-      range: `${AMENITIES_TAB}!A2:Z100`,
-    });
-    
-    const rows = response.data.values || [];
-    console.log(`🏊 Fetched ${rows.length} amenities rows`);
-    return rows;
-  } catch (err) {
-    console.error('❌ Fetch Amenities Error:', err.message);
-    return [];
-  }
-}
-
-// ────────────────────────────────────────────────
-// ✅ GET ALL DATA (WITH CACHE)
-// ────────────────────────────────────────────────
-async function getAllInventoryData(forceRefresh = false) {
+async function fetchAllSheetTabs(forceRefresh = false) {
   const now = Date.now();
-  const cacheExpired = now - lastFetchTime > CACHE_DURATION;
-  
-  if (forceRefresh || cacheExpired || !inventoryCache) {
-    console.log('🔄 Refreshing inventory data from Google Sheet...');
-    
-    inventoryCache = await fetchInventory();
-    projectDetailsCache = await fetchProjectDetails();
-    amenitiesCache = await fetchAmenities();
-    lastFetchTime = now;
-    
-    console.log('✅ Inventory cache refreshed');
-  } else {
-    const ageMin = Math.round((now - lastFetchTime) / 60000);
-    console.log(`💾 Using cached inventory data (${ageMin} min old)`);
+  if (!forceRefresh && masterDatabaseCache && now - lastFetchTime < CACHE_DURATION) {
+    return { masterRows: masterDatabaseCache, projectRows: projectDetailsCache };
   }
-  
-  return {
-    inventory: inventoryCache,
-    projectDetails: projectDetailsCache,
-    amenities: amenitiesCache
-  };
+  if (!inflight) {
+    inflight = (async () => {
+      console.log(`🔄 Fetching data from Google Sheets ('${INVENTORY_TAB}' & '${PROJECT_DETAILS_TAB}')...`);
+      const [m, p] = await Promise.all([
+        readTab(INVENTORY_TAB, masterDatabaseCache),
+        readTab(PROJECT_DETAILS_TAB, projectDetailsCache)
+      ]);
+      masterDatabaseCache = m;
+      projectDetailsCache = p;
+      parsedCache = null;
+      lastFetchTime = Date.now();
+    })().finally(() => { inflight = null; });
+  }
+  await inflight;
+  return { masterRows: masterDatabaseCache || [], projectRows: projectDetailsCache || [] };
 }
 
 // ────────────────────────────────────────────────
-// ✅ SEARCH INVENTORY BY QUERY
+// PARSE INTO STRUCTURED DATA (every non-empty column is kept)
 // ────────────────────────────────────────────────
-async function searchInventory(query) {
-  const { inventory } = await getAllInventoryData();
-  const q = query.toLowerCase();
-  
-  const results = inventory.filter(unit => {
-    return (
-      unit.project.toLowerCase().includes(q) ||
-      unit.location.toLowerCase().includes(q) ||
-      unit.type.toLowerCase().includes(q) ||
-      unit.typeOfUnit.toLowerCase().includes(q) ||
-      unit.block.toLowerCase().includes(q) ||
-      unit.unitNo.toLowerCase().includes(q)
+async function getParsed() {
+  const { masterRows, projectRows } = await fetchAllSheetTabs();
+  if (parsedCache) return parsedCache;
+
+  // ---- All project data ----
+  const pt = parseTable(projectRows);
+  const pH = pt.headers;
+  const iName = colIdx(pH, /project\s*name/i);
+  const iCode = colIdx(pH, /project\s*code/i);
+  const iSection = colIdx(pH, /^section/i);
+  const iItem = colIdx(pH, /item|field/i);
+  const iValue = colIdx(pH, /value|detail|actual/i);
+  const iSno = colIdx(pH, /^s\.?\s*no/i);
+  const pSkip = new Set([iName, iCode, iSection, iItem, iValue, iSno].filter((i) => i >= 0));
+
+  // learn project code -> name
+  const codeToName = {};
+  pt.rows.forEach((r) => {
+    if (iName >= 0 && iCode >= 0 && r[iName] && r[iCode]) codeToName[nk(r[iCode])] = r[iName].trim();
+  });
+  const projectOf = (name, code) =>
+    (name && name.trim()) || codeToName[nk(code)] || (code ? code.trim() : '');
+
+  const info = [];
+  for (const row of pt.rows) {
+    const project = projectOf(iName >= 0 ? row[iName] : '', iCode >= 0 ? row[iCode] : '');
+    if (!project) continue;
+    const section = iSection >= 0 ? row[iSection] : '';
+    const item = iItem >= 0 ? row[iItem] : '';
+    const value = iValue >= 0 ? row[iValue] : '';
+    let text = item ? cut(item) : '';
+    if (value) text += (text ? ': ' : '') + cut(value);
+    const extras = [];
+    pH.forEach((h, i) => {
+      if (pSkip.has(i) || !row[i]) return;
+      extras.push(`${h}: ${cut(row[i])}`);
+    });
+    if (extras.length) text += (text ? ' | ' : '') + extras.join(' | ');
+    if (text) info.push({ project, section: section || '', text });
+  }
+
+  // ---- MASTER DATABASE (units) ----
+  const mt = parseTable(masterRows);
+  const mH = mt.headers;
+  let mName = colIdx(mH, /project\s*name/i);
+  if (mName < 0) mName = colIdx(mH, /project(?!\s*code)/i);
+  const mCode = colIdx(mH, /project\s*code/i);
+  const mStatus = colIdx(mH, /status/i);
+  const mSkip = new Set([mName, mCode, colIdx(mH, /^s\.?\s*no/i)].filter((i) => i >= 0));
+
+  const units = [];
+  for (const row of mt.rows) {
+    const project = projectOf(mName >= 0 ? row[mName] : row[2], mCode >= 0 ? row[mCode] : '');
+    if (!project || nk(project) === 'projectname') continue;
+    const st = mStatus >= 0 ? row[mStatus].toLowerCase() : '';
+    let status = 'unknown';
+    if (/avail|open|free|unsold/.test(st)) status = 'available';
+    else if (/sold|book|regist/.test(st)) status = 'sold';
+    else if (/hold|block|reserv/.test(st)) status = 'hold';
+    const f = {};
+    const bits = [];
+    mH.forEach((h, i) => {
+      if (mSkip.has(i) || !row[i]) return;
+      const label = h.replace(/\(.*?\)/g, '').replace(/\s+/g, ' ').trim();
+      f[label] = row[i];
+      if (/maps\s*link/i.test(h)) return;
+      bits.push(`${label}=${cut(row[i], 80)}`);
+    });
+    const text = bits.join(' | ');
+    if (text) units.push({ project, status, text, f });
+  }
+
+  const projects = [...new Set([...info.map((r) => r.project), ...units.map((u) => u.project)])];
+  parsedCache = { info, units, projects, hasStatus: mStatus >= 0, masterHeaders: mH, projectHeaders: pH };
+  return parsedCache;
+}
+
+function resolveProject(projects, nameOrText) {
+  const t = nk(nameOrText);
+  if (!t) return null;
+  return (
+    projects.find((p) => nk(p) === t) ||
+    projects.find((p) => t.includes(nk(p)) || nk(p).includes(t)) ||
+    null
+  );
+}
+
+// Detect project from customer's message (handles "paradise", "heights", "english"...)
+function detectProjectInText(projects, text) {
+  const t = String(text || '').toLowerCase();
+  if (!t) return null;
+  const generic = new Set(['ultimate', 'signature', 'group']);
+  for (const p of projects) {
+    const tokens = p.toLowerCase().split(/\s+/).filter((w) => w.length >= 4 && !generic.has(w));
+    if (nk(t).includes(nk(p)) || tokens.some((w) => t.includes(w))) return p;
+  }
+  // common misspellings
+  if (/pardise|paradice|pardice|peradise/.test(t)) return projects.find((p) => /paradise/i.test(p)) || null;
+  return null;
+}
+
+// ────────────────────────────────────────────────
+// QUERY → WHICH ROWS TO SEND
+// ────────────────────────────────────────────────
+function pickSections(q) {
+  const sel = [];
+  if (/amenit|aminit|suvidha|facilit|sports|gym|club|pool|garden|security|cctv|parking|lift|power backup/.test(q)) sel.push(/amenit/i);
+  if (/distance|\bdur\b|door|nearby|near|hospital|school|college|mall|airport|station|market|landmark|\bkm\b|metro|highway|connectivity|road|park|lake|river|police|bank|temple|dmart|aiims/.test(q)) sel.push(/landmark|location fab/i);
+  if (/price|pricing|rate|cost|charges|registry|maintenance|maintainance|payment|emi|loan|kimat|daam/.test(q)) sel.push(/pricing|location fab/i);
+  if (/location|address|kahan|map|link|brochure|video/.test(q)) sel.push(/project details|links/i);
+  if (/acre|area|floor|tower|block|total|type|residential|commercial|flats?|shops?|duplex|plots?|size/.test(q)) sel.push(/project details|inventory/i);
+  if (/invest|appreciation|return|benefit|advantage|why|safe|family|growth/.test(q)) sel.push(/location fab/i);
+  return sel;
+}
+
+const DIR_RE = {
+  east: /\beast\b|purab/i,
+  west: /\bwest\b|paschim/i,
+  north: /\bnorth\b|uttar/i,
+  south: /\bsouth\b|dakshin/i
+};
+
+// Customer preferences from a message (corner / non-corner / garden / direction / size / unit no.)
+function parsePrefs(q) {
+  q = String(q || '').toLowerCase();
+  const p = {};
+  if (/non[\s-]*corner|not\s+corner|corner\s+(nahi|nhi|nahin)|bina\s+corner|without\s+corner/.test(q)) p.corner = 'no';
+  else if (/corner/.test(q)) p.corner = 'yes';
+  if (/garden/.test(q)) p.garden = 'yes';
+  for (const [name, re] of Object.entries(DIR_RE)) if (re.test(q)) { p.direction = name; break; }
+  const sz =
+    q.match(/(\d{3,5})(?:\.\d+)?\s*(?:sq\.?\s*ft|sqft|square\s*f(?:ee|oo)t|sq\s*feet)/) ||
+    q.match(/\b(\d{3,5})\b\s*(?:ka|ke|wala|wali)?\s*(?:plot|size)/);
+  if (sz) p.size = parseInt(sz[1], 10);
+  const pm = q.match(/\b(?:no|number|num|nos)\b\.?\s*(\d{1,4})/);
+  if (pm) p.unitNo = pm[1];
+  return p;
+}
+
+function field(u, re) {
+  for (const k of Object.keys(u.f || {})) if (re.test(k)) return u.f[k];
+  return '';
+}
+const isYes = (v) => /^(y|yes|true|1|haan|ha)\b/i.test(String(v || '').trim());
+function areaOf(u) {
+  const v = field(u, /^plot area/i) || field(u, /^built-?up area/i) || field(u, /area/i);
+  const n = parseFloat(String(v).replace(/,/g, ''));
+  return Number.isNaN(n) ? null : n;
+}
+
+function filterUnits(units, q, prefs) {
+  prefs = prefs || parsePrefs(q);
+  const wantsSold = /\b(sold|booked|bik)\b/.test(q);
+  let list = units.filter((u) => (wantsSold ? u.status === 'sold' : u.status === 'available' || u.status === 'unknown'));
+  const notes = [];
+  const filters = [];
+
+  if (prefs.corner === 'yes') filters.push([(u) => isYes(field(u, /corner/i)), 'corner']);
+  if (prefs.corner === 'no') filters.push([(u) => !isYes(field(u, /corner/i)), 'non-corner']);
+  if (prefs.garden) filters.push([(u) => isYes(field(u, /garden/i)), 'garden facing']);
+  if (prefs.direction) {
+    const re = DIR_RE[prefs.direction];
+    filters.push([(u) => re.test(field(u, /^facing/i) || ''), `${prefs.direction} facing`]);
+  }
+  if (prefs.unitNo) {
+    const rx = new RegExp(`(^|[^0-9])${prefs.unitNo}([^0-9]|$)`);
+    filters.push([(u) => rx.test(field(u, /unit\s*no/i) || u.text), `number ${prefs.unitNo}`]);
+  }
+
+  if (filters.length) {
+    const filtered = list.filter((u) => filters.every(([fn]) => fn(u)));
+    notes.push(
+      filtered.length
+        ? `Customer preferences applied: ${filters.map((x) => x[1]).join(' + ')} → ${filtered.length} ${wantsSold ? 'sold' : 'available'} units found (use this exact number if asked how many).`
+        : `NO ${wantsSold ? 'sold' : 'available'} unit matches: ${filters.map((x) => x[1]).join(' + ')}.`
     );
-  });
-  
-  return results;
-}
-
-// ────────────────────────────────────────────────
-// ✅ GET INVENTORY BY PROJECT
-// ────────────────────────────────────────────────
-async function getInventoryByProject(projectName) {
-  const { inventory } = await getAllInventoryData();
-  const q = projectName.toLowerCase();
-  
-  return inventory.filter(unit => 
-    unit.project.toLowerCase().includes(q)
-  );
-}
-
-// ────────────────────────────────────────────────
-// ✅ GET INVENTORY BY TYPE (Plot/Flat/Duplex/Villa)
-// ────────────────────────────────────────────────
-async function getInventoryByType(type) {
-  const { inventory } = await getAllInventoryData();
-  const q = type.toLowerCase();
-  
-  return inventory.filter(unit => 
-    unit.type.toLowerCase().includes(q) ||
-    unit.typeOfUnit.toLowerCase().includes(q)
-  );
-}
-
-// ────────────────────────────────────────────────
-// ✅ FORMAT INVENTORY FOR AI PROMPT
-// ────────────────────────────────────────────────
-function formatInventoryForAI(units, maxUnits = 20) {
-  if (!units || units.length === 0) {
-    return 'No units available currently.';
+    list = filtered;
   }
-  
-  const limited = units.slice(0, maxUnits);
-  
-  // Group by project
-  const grouped = {};
-  limited.forEach(unit => {
-    const key = unit.project;
-    if (!grouped[key]) grouped[key] = [];
-    grouped[key].push(unit);
-  });
-  
-  let formatted = '';
-  for (const [project, projectUnits] of Object.entries(grouped)) {
-    formatted += `\n🏢 ${project} (${projectUnits[0].location}):\n`;
-    projectUnits.forEach(unit => {
-      formatted += `  - ${unit.type}${unit.block ? ` ${unit.block}` : ''}${unit.unitNo ? ` #${unit.unitNo}` : ''}: ${unit.typeOfUnit}`;
-      if (unit.size) formatted += ` (${unit.size} sqft)`;
-      if (unit.dimension) formatted += ` [${unit.dimension}]`;
-      formatted += '\n';
+
+  // "kon kon se facing hai" → summary by facing
+  if (/facing|disha|direction/.test(q) && !prefs.direction) {
+    const counts = {};
+    list.forEach((u) => {
+      const v = field(u, /^facing/i);
+      if (v) counts[v] = (counts[v] || 0) + 1;
+    });
+    const summary = Object.entries(counts).map(([k, v]) => `${k}: ${v}`).join(', ');
+    if (summary) notes.push(`Available units by facing → ${summary}.`);
+  }
+
+  // size preference → closest size first
+  if (prefs.size) {
+    const d = (a) => (a == null ? Infinity : Math.abs(a - prefs.size));
+    const withArea = list.map((u) => ({ u, a: areaOf(u) }));
+    withArea.sort((x, y) => {
+      const dx = d(x.a), dy = d(y.a);
+      return dx === dy ? 0 : dx < dy ? -1 : 1;
+    });
+    list = withArea.map((x) => x.u);
+    const near = withArea.filter((x) => x.a != null && Math.abs(x.a - prefs.size) <= prefs.size * 0.1).length;
+    notes.push(`Customer wants about ${prefs.size} sqft. Units below are sorted closest-size first; ${near} units are within ±10% of that size.`);
+  }
+  return { list, notes };
+}
+
+function capLines(lines, maxChars, maxRows = Infinity) {
+  const out = [];
+  let size = 0;
+  for (const l of lines) {
+    if (out.length >= maxRows || size + l.length > maxChars) break;
+    out.push(l);
+    size += l.length + 1;
+  }
+  return { out, truncated: out.length < lines.length };
+}
+
+// ────────────────────────────────────────────────
+// MAIN: context for Gemini  (signature unchanged: userMessage, projectName)
+// ────────────────────────────────────────────────
+async function buildAIContext(userMessage = '', projectName = '', prefsOverride = null) {
+  const data = await getParsed();
+  const q = String(userMessage || '').toLowerCase();
+  const target =
+    resolveProject(data.projects, projectName) || detectProjectInText(data.projects, q);
+  const parts = [];
+
+  // 1) Exact counts (computed in code)
+  const countLines = [];
+  for (const p of data.projects) {
+    const u = data.units.filter((x) => x.project === p);
+    if (!u.length) continue;
+    const c = (s) => u.filter((x) => x.status === s).length;
+    countLines.push(
+      data.hasStatus
+        ? `- ${p}: total ${u.length}, available ${c('available')}, sold ${c('sold')}, on hold ${c('hold')}`
+        : `- ${p}: total ${u.length} units listed`
+    );
+  }
+  if (countLines.length) parts.push(`EXACT UNIT COUNTS (computed from MASTER DATABASE):\n${countLines.join('\n')}`);
+
+  if (!target) {
+    parts.push(
+      `No specific project selected yet. Projects: ${data.projects.join(', ')}. ` +
+      `If the customer's question depends on the project, ask politely which project.`
+    );
+    return parts.join('\n\n');
+  }
+
+  // 2) Project information rows
+  const sel = pickSections(q);
+  let infoRows = data.info.filter((r) => r.project === target);
+  if (sel.length) {
+    const matched = infoRows.filter((r) => sel.some((re) => re.test(r.section)));
+    if (matched.length) infoRows = matched;
+  }
+  const infoCap = capLines(infoRows.map((r) => `[${r.section || 'Info'}] ${r.text}`), MAX_INFO_CHARS);
+  parts.push(
+    `PROJECT INFORMATION — ${target} (every fact below is from our sheet; amenity names are items, distances are in km):\n` +
+    (infoCap.out.length ? infoCap.out.join('\n') : '(no project information rows found for this project)') +
+    (infoCap.truncated ? '\n(…more rows exist)' : '')
+  );
+
+  // 3) Units
+  const unitRelevant =
+    /plot|flat|unit|corner|facing|east|west|north|south|purab|paschim|uttar|dakshin|available|avail|kitne|kitni|khali|bacha|size|sqft|sq ft|rate|price|bhk|no\b|number|booked|sold|duplex|villa/.test(q) ||
+    !sel.length;
+  if (unitRelevant) {
+    const mine = data.units.filter((u) => u.project === target);
+    if (mine.length) {
+      const { list, notes } = filterUnits(mine, q, prefsOverride || parsePrefs(q));
+      const unitCap = capLines(list.map((u) => `• ${u.text} | status=${u.status}`), MAX_UNIT_CHARS, MAX_UNIT_ROWS);
+      parts.push(
+        `UNITS — ${target} (${list.length} matching rows)${notes.length ? '\n' + notes.join('\n') : ''}\n` +
+        (unitCap.out.length ? unitCap.out.join('\n') : '(none)') +
+        (unitCap.truncated ? `\n(showing first ${unitCap.out.length}; more exist — tell customer there are more)` : '')
+      );
+    }
+  }
+
+  return parts.join('\n\n');
+}
+
+// ────────────────────────────────────────────────
+// EXISTING EXPORTS (kept so other files don't break)
+// ────────────────────────────────────────────────
+async function getDynamicProjects() {
+  const d = await getParsed();
+  return d.projects;
+}
+
+async function getInventorySummary() {
+  const { masterRows, projectRows } = await fetchAllSheetTabs();
+  let text = '=== LIVE REAL ESTATE DATABASE (GOOGLE SHEETS) ===\n\n';
+  if (masterRows.length) {
+    text += `📋 TAB: MASTER INVENTORY DATABASE (${masterRows.length} rows):\n`;
+    masterRows.forEach((row, idx) => {
+      if (idx === 0) return;
+      const cells = row.filter((c) => c && c.toString().trim() !== '');
+      if (cells.length) text += `Row ${idx + 1}: ${cells.join(' | ')}\n`;
     });
   }
-  
-  if (units.length > maxUnits) {
-    formatted += `\n... and ${units.length - maxUnits} more units available.`;
+  if (projectRows.length) {
+    text += `\n📍 TAB: PROJECT DETAILS & LANDMARK DISTANCES:\n`;
+    projectRows.forEach((row) => {
+      const cells = row.filter((c) => c && c.toString().trim() !== '');
+      if (cells.length) text += `${cells.join(' | ')}\n`;
+    });
   }
-  
-  return formatted;
+  return text + '\n==========================================================\n';
 }
 
-// ────────────────────────────────────────────────
-// ✅ GET INVENTORY SUMMARY (For AI Context)
-// ────────────────────────────────────────────────
-async function getInventorySummary() {
-  const { inventory } = await getAllInventoryData();
-  
-  // Group by project
-  const projectStats = {};
-  inventory.forEach(unit => {
-    const project = unit.project;
-    if (!projectStats[project]) {
-      projectStats[project] = {
-        location: unit.location,
-        total: 0,
-        types: new Set(),
-        sizes: []
-      };
-    }
-    projectStats[project].total++;
-    if (unit.type) projectStats[project].types.add(unit.type);
-    if (unit.typeOfUnit) projectStats[project].types.add(unit.typeOfUnit);
-    if (unit.size) projectStats[project].sizes.push(unit.size);
-  });
-  
-  let summary = '\n📦 CURRENT INVENTORY SUMMARY:\n';
-  for (const [project, stats] of Object.entries(projectStats)) {
-    summary += `\n🏢 ${project} (${stats.location}):\n`;
-    summary += `   - Total units: ${stats.total}\n`;
-    summary += `   - Types: ${Array.from(stats.types).join(', ')}\n`;
-    if (stats.sizes.length > 0) {
-      const minSize = Math.min(...stats.sizes.map(s => parseFloat(s) || 0));
-      const maxSize = Math.max(...stats.sizes.map(s => parseFloat(s) || 0));
-      if (minSize && maxSize) {
-        summary += `   - Size range: ${minSize} - ${maxSize} sqft\n`;
-      }
-    }
-  }
-  
-  return summary;
+async function getAllInventoryData(forceRefresh = false) {
+  const { masterRows } = await fetchAllSheetTabs(forceRefresh);
+  return { rawRows: masterRows };
 }
 
-// ────────────────────────────────────────────────
-// ✅ TEST INVENTORY CONNECTION
-// ────────────────────────────────────────────────
+async function searchInventory(query) {
+  const { masterRows } = await fetchAllSheetTabs();
+  const q = String(query || '').toLowerCase();
+  return (masterRows || []).filter((r) => r.some((cell) => String(cell).toLowerCase().includes(q)));
+}
+
+async function getInventoryByProject(projectName) { return searchInventory(projectName); }
+async function getInventoryByType(type) { return searchInventory(type); }
+function formatInventoryForAI(units) { return JSON.stringify(units || []); }
+
 async function testInventoryConnection() {
   try {
-    if (!INVENTORY_SHEET_ID) {
-      console.error('❌ INVENTORY_SHEET_ID not set in .env');
-      return false;
-    }
-    
-    console.log('\n🧪 Testing Inventory Sheet connection...');
-    console.log(`   Sheet ID: ${INVENTORY_SHEET_ID}`);
-    console.log(`   Tabs: ${INVENTORY_TAB}, ${PROJECT_DETAILS_TAB}, ${AMENITIES_TAB}`);
-    
-    const inventory = await fetchInventory();
-    console.log(`✅ Inventory Sheet Connected!`);
-    console.log(`   Total units loaded: ${inventory.length}`);
-    
-    if (inventory.length > 0) {
-      const projects = [...new Set(inventory.map(u => u.project))];
-      console.log(`   Projects: ${projects.join(', ')}`);
-    }
-    
-    return true;
-  } catch (err) {
-    console.error('❌ Inventory Connection Failed:', err.message);
-    if (err.message.includes('permission')) {
-      console.error('💡 Share inventory sheet with service account!');
-    }
+    const { masterRows, projectRows } = await fetchAllSheetTabs(true);
+    const d = await getParsed();
+    const byProject = {};
+    d.info.forEach((r) => { byProject[r.project] = (byProject[r.project] || 0) + 1; });
+    console.log(`✅ Inventory tabs loaded: ${masterRows.length} master rows, ${projectRows.length} project-data rows`);
+    console.log('   📋 Project info rows:', JSON.stringify(byProject));
+    console.log('   🗂️  Sections:', [...new Set(d.info.map((r) => r.section))].join(', ') || '(none)');
+    console.log(`   🏠 Units: ${d.units.length} | Master headers: ${d.masterHeaders.join(', ')}`);
+    return masterRows.length > 0 || projectRows.length > 0;
+  } catch (e) {
+    console.error('❌ Inventory connection failed:', e.message);
     return false;
   }
 }
@@ -281,6 +457,8 @@ module.exports = {
   getInventoryByType,
   formatInventoryForAI,
   getInventorySummary,
-  testInventoryConnection,
-  fetchInventory
+  getDynamicProjects,
+  buildAIContext,
+  parsePrefs,
+  testInventoryConnection
 };

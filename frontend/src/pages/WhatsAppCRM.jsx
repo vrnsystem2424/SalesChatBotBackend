@@ -1,12 +1,14 @@
-
-import { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useTheme } from '../context/ThemeContext';
 import useWhatsApp from '../hooks/useWhatsApp';
 import ChatList from '../components/ChatList';
 import ChatWindow from '../components/ChatWindow';
+import { ArrowLeft, MessageSquare, Sun, Moon, LogOut } from 'lucide-react';
+import './WhatsAppCRM.css'; // Make sure this CSS file is created as per previous step
 
 export default function WhatsAppCRM({ onBack, onLogout }) {
-  const { theme, mode, toggleTheme } = useTheme();
+  const { mode, toggleTheme } = useTheme(); // theme object ki jagah CSS variables use honge ab
+  
   const {
     filteredConvos,
     activePhone,
@@ -26,14 +28,12 @@ export default function WhatsAppCRM({ onBack, onLogout }) {
   );
   const [showMobileChat, setShowMobileChat] = useState(false);
 
+  // Handle Mobile Resize
   useEffect(() => {
     const handleResize = () => {
       const mobile = window.innerWidth <= 768;
       setIsMobile(mobile);
-
-      if (!mobile) {
-        setShowMobileChat(false);
-      }
+      if (!mobile) setShowMobileChat(false);
     };
 
     handleResize();
@@ -58,154 +58,61 @@ export default function WhatsAppCRM({ onBack, onLogout }) {
   const showChat = !isMobile || showMobileChat;
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        width: '100vw',
-        height: '100dvh',
-        background: theme.bg,
-        fontFamily: 'Segoe UI, sans-serif',
-        display: 'flex',
-        flexDirection: 'column',
-        overflow: 'hidden',
-        zIndex: 999
-      }}
-    >
-      {/* Top Bar */}
-      <div
-        style={{
-          background: theme.surface,
-          padding: isMobile ? '10px 12px' : '12px 18px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 12,
-          borderBottom: `1px solid ${theme.border}`,
-          flexShrink: 0,
-          flexWrap: isMobile ? 'wrap' : 'nowrap',
-          boxSizing: 'border-box',
-          width: '100%'
-        }}
-      >
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 10,
-            minWidth: 0
-          }}
-        >
-          <button
-            onClick={handleTopBack}
-            style={{
-              background: theme.surface2,
-              border: `1px solid ${theme.border}`,
-              color: theme.text,
-              cursor: 'pointer',
-              fontSize: 14,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '8px 12px',
-              borderRadius: 10,
-              flexShrink: 0
-            }}
-          >
-            ← {isMobile && showMobileChat ? 'Chats' : 'Back'}
+    <div className="crm-container">
+      {/* Top Header Navigation */}
+      <header className="crm-header">
+        <div className="crm-header-left">
+          <button className="back-btn" onClick={handleTopBack}>
+            <ArrowLeft size={18} />
+            <span>{isMobile && showMobileChat ? 'Chats' : 'Back'}</span>
           </button>
-
-          <div style={{ minWidth: 0 }}>
-            <div
-              style={{
-                color: theme.text,
-                fontWeight: 700,
-                fontSize: isMobile ? 15 : 16,
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis'
-              }}
-            >
-              💬 WhatsApp CRM
-            </div>
-            <div
-              style={{
-                color: theme.textMuted,
-                fontSize: 12,
-                marginTop: 2
-              }}
-            >
-              {isMobile
-                ? showMobileChat
-                  ? 'Conversation view'
-                  : 'All conversations'
-                : 'Manage your customer chats'}
+          
+          <div className="divider" style={{ display: isMobile ? 'none' : 'block' }}></div>
+          
+          <div className="header-title" style={{ display: (isMobile && showMobileChat) ? 'none' : 'flex' }}>
+            <MessageSquare size={20} className="icon-green" />
+            <div style={{ display: 'flex', flexDirection: 'column' }}>
+              <h2>WhatsApp CRM</h2>
+              <span style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                {isMobile ? 'Mobile Workspace' : 'Manage your customer chats'}
+              </span>
             </div>
           </div>
         </div>
 
-        <div
-          style={{
-            display: 'flex',
-            gap: 8,
-            width: isMobile ? '100%' : 'auto',
-            justifyContent: isMobile ? 'flex-end' : 'flex-start'
-          }}
-        >
-          <button
-            onClick={toggleTheme}
-            style={{
-              background: theme.surface2,
-              border: `1px solid ${theme.border}`,
-              borderRadius: 10,
-              padding: '8px 12px',
-              color: theme.text,
-              cursor: 'pointer',
-              fontSize: 15
-            }}
+        <div className="crm-header-right" style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
+          {/* THEME TOGGLE BUTTON */}
+          <button 
+            className="icon-action-btn" 
+            onClick={toggleTheme} 
+            title="Toggle Theme"
           >
-            {mode === 'dark' ? '☀️' : '🌙'}
+            {mode === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
           </button>
 
-          <button
-            onClick={onLogout}
-            style={{
-              background: theme.surface2,
-              border: `1px solid ${theme.border}`,
-              color: theme.textMuted,
-              cursor: 'pointer',
-              padding: '8px 12px',
-              borderRadius: 10,
-              fontSize: 13
-            }}
+          {/* LOGOUT BUTTON */}
+          <button 
+            className="icon-action-btn" 
+            onClick={onLogout} 
+            title="Logout"
+            style={{ display: 'flex', gap: '6px', alignItems: 'center', color: '#ef4444' }}
           >
-            Logout
+            <LogOut size={18} />
+            {!isMobile && <span style={{ fontSize: '13px', fontWeight: '500' }}>Logout</span>}
           </button>
         </div>
-      </div>
+      </header>
 
-      {/* Chat Layout */}
-      <div
-        style={{
-          display: 'flex',
-          flex: 1,
-          minHeight: 0,
-          overflow: 'hidden',
-          width: '100%'
-        }}
-      >
-        {/* Chat List */}
-        <div
-          style={{
+      {/* Main Workspace Body */}
+      <div className="crm-body">
+        
+        {/* Left Sidebar - Chat List */}
+        <aside 
+          className="crm-sidebar" 
+          style={{ 
             display: showList ? 'flex' : 'none',
-            flexDirection: 'column',
-            width: isMobile ? '100%' : 360,
-            minWidth: isMobile ? '100%' : 320,
-            maxWidth: isMobile ? '100%' : 380,
-            background: theme.surface,
-            borderRight: !isMobile ? `1px solid ${theme.border}` : 'none',
-            minHeight: 0,
-            overflow: 'hidden'
+            width: isMobile ? '100%' : '360px',
+            borderRight: isMobile ? 'none' : '1px solid var(--border-color)'
           }}
         >
           <ChatList
@@ -215,72 +122,16 @@ export default function WhatsAppCRM({ onBack, onLogout }) {
             onSearch={setSearch}
             onSelect={handleSelectChat}
           />
-        </div>
+        </aside>
 
-        {/* Chat Window */}
-        <div
-          style={{
+        {/* Right Area - Chat Window */}
+        <main 
+          className="crm-chat-area" 
+          style={{ 
             display: showChat ? 'flex' : 'none',
-            flexDirection: 'column',
-            flex: 1,
-            minWidth: 0,
-            width: isMobile ? '100%' : 'auto',
-            background: theme.bg,
-            minHeight: 0,
-            overflow: 'hidden'
+            width: isMobile ? '100%' : 'calc(100% - 360px)' 
           }}
         >
-          {isMobile && showMobileChat && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 10,
-                padding: '10px 12px',
-                borderBottom: `1px solid ${theme.border}`,
-                background: theme.surface,
-                flexShrink: 0
-              }}
-            >
-              <button
-                onClick={() => setShowMobileChat(false)}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  color: theme.text,
-                  cursor: 'pointer',
-                  fontSize: 14,
-                  padding: 0
-                }}
-              >
-                ← Chats
-              </button>
-
-              <div style={{ minWidth: 0 }}>
-                <div
-                  style={{
-                    color: theme.text,
-                    fontWeight: 600,
-                    fontSize: 14,
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis'
-                  }}
-                >
-                  {activeConvo?.name || activeConvo?.contactName || activePhone || 'Conversation'}
-                </div>
-                <div
-                  style={{
-                    color: theme.textMuted,
-                    fontSize: 12
-                  }}
-                >
-                  {activePhone || ''}
-                </div>
-              </div>
-            </div>
-          )}
-
           <ChatWindow
             activePhone={activePhone}
             activeConvo={activeConvo}
@@ -289,8 +140,11 @@ export default function WhatsAppCRM({ onBack, onLogout }) {
             onInput={setInput}
             onSend={sendMsg}
             messagesEndRef={messagesEndRef}
+            isMobile={isMobile}
+            onMobileBack={() => setShowMobileChat(false)}
           />
-        </div>
+        </main>
+
       </div>
     </div>
   );

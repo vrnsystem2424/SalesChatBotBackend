@@ -18,6 +18,10 @@ const userStateSchema = new mongoose.Schema({
     enum: ['new', 'browsing', 'interested', 'visit_pending', 'visit_scheduled', 'bdm_approved', 'closed'],
     default: 'new' 
   },
+  budgetPushed: { 
+    type: Boolean, 
+    default: false 
+  },   // budget wala jawab ek baar de diya
   
   // Flags
   bdmApproved: { type: Boolean, default: false },

@@ -8,6 +8,7 @@ const cors = require('cors');
 const { validateEnv } = require('./config/env');
 const connectDB = require('./config/db');
 
+
 // Import routers
 const leadsRouter = require('./Router/fatchNumber/leadRouter');
 const webhookRouter = require("./Router/webhookRouter");
@@ -42,12 +43,17 @@ app.use(cors({
   credentials: true
 }));
 
+
+
+app.use('/brochures', express.static(path.join(__dirname, 'public', 'brochures')));
+
 // 2. Body Parsing
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // 2.5 Static file serving (brochures/PDFs for WhatsApp bot)
 app.use('/files', express.static(path.join(__dirname, 'public')));
+app.use('/brochures', express.static(path.join(__dirname, 'public/brochures')));
 
 // 3. OPTIONS Preflight
 app.use((req, res, next) => {
