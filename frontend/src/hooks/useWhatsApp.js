@@ -35,7 +35,14 @@ export default function useWhatsApp() {
         setMessages(prev => [...prev, message]);
       }
     });
-    return () => socket.off('new_message');
+    // Delivered / read / failed live update
+    socket.on('message_status', (updated) => {
+      setMessages(prev => prev.map(m => m._id === updated._id ? { ...m, ...updated } : m));
+    });
+    return () => {
+      socket.off('new_message');
+      socket.off('message_status');
+    };
   }, [activePhone]);
 
   useEffect(() => {

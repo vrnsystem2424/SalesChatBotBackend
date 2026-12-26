@@ -28,7 +28,7 @@ async function updateUserState(phoneNumber, updates) {
 // ═══════════════════════════════════════
 async function loadConversationHistory(phoneNumber, limit = 10) {
   try {
-    const messages = await Message.find({ phoneNumber })
+    const messages = await Message.find({ phoneNumber, type: { $ne: 'document' } }) // PDF ka naam Gemini ki history me nahi
       .sort({ timestamp: -1 })
       .limit(limit)
       .lean();
@@ -79,7 +79,8 @@ async function getLastBotMessage(phoneNumber) {
   try {
     const lastBot = await Message.findOne({ 
       phoneNumber, 
-      direction: 'outbound' 
+      direction: 'outbound',
+      type: { $ne: 'document' }
     }).sort({ timestamp: -1 }).lean();
     
     return lastBot?.content || '';

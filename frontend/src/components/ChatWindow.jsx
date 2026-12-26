@@ -1,5 +1,7 @@
 import React from 'react';
-import { Send, Phone, MoreVertical, Paperclip, Bot, Sparkles, ShieldCheck } from 'lucide-react';
+import { Send, Phone, MoreVertical, Paperclip, Bot, Sparkles, ShieldCheck, FileText } from 'lucide-react';
+
+const FILE_STATUS = { sent: 'Sent', delivered: 'Delivered', read: 'Read', failed: 'Not delivered' };
 
 const ChatWindow = ({ 
   activePhone, 
@@ -123,7 +125,20 @@ const ChatWindow = ({
                       <Sparkles size={12} /> AI Response
                     </div>
                   )}
-                  <p>{text}</p>
+                  {typeLower === 'document' ? (
+                    <>
+                      <a className="file-card" href={msg.mediaUrl} target="_blank" rel="noreferrer" title="Open file">
+                        <FileText size={24} />
+                        <span className="file-name">{text}</span>
+                      </a>
+                      <span className={`file-status ${msg.status === 'failed' ? 'failed' : ''}`}>
+                        {FILE_STATUS[msg.status] || 'Sent'}
+                        {msg.status === 'failed' && msg.errorReason ? `: ${msg.errorReason}` : ''}
+                      </span>
+                    </>
+                  ) : (
+                    <p>{text}</p>
+                  )}
                   {timeStr && <span className="msg-time">{timeStr}</span>}
                 </div>
               </div>

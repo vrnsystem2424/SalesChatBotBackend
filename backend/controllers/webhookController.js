@@ -41,7 +41,8 @@ const {
 // CONSTANTS
 // ════════════════════════════════════════════════
 const VERIFY_TOKEN = process.env.WEBHOOK_VERIFY_TOKEN || 'my_verify_token';
-const BASE_URL = process.env.RENDER_URL || process.env.SERVER_URL || 'http://localhost:5001';
+// RENDER_EXTERNAL_URL Render khud set karta hai (hamesha sahi), isliye pehle wahi. Local par RENDER_URL / SERVER_URL (ngrok) chalega.
+const BASE_URL = (process.env.RENDER_EXTERNAL_URL || process.env.RENDER_URL || process.env.SERVER_URL || 'http://localhost:5001').trim().replace(/\/+$/, '');
 
 // Brochure ka link sahi hai ya nahi: bhejne se pehle check karta hai, aur terminal me saaf likhta hai.
 // /brochures/... na mile to /files/brochures/... bhi try karta hai (server.js me static folder '/files' ke neeche ho to).
@@ -260,8 +261,28 @@ const isOfficeLocationShare = (t) => /\b(location|map|link|pin|direction|directi
 
 const isPriceQuery = (t) => /\b(price|pricing|rate|rates|cost|kimat|keemat|qeemat|daam|dam|bhav|bhaav)\b/i.test(t) || /\bkitne\s*(me|mein|ka|ki|ke)\b/i.test(t) || /\bkitna\s*(padega|lagega|pdega|lgega)\b/i.test(t) || /(प्राइस|कीमत|क़ीमत|दाम|रेट|मूल्य)/.test(t);
 
-const isDetailsRequest = (t) =>
-  /\b(brochure|pdf|details?|jaankari|information|info|floor\s*plan|layouts?|site\s*plan|catalog|catalogue|photos?|pics?|pictures?|images?|tasveer)\b/i.test(t) ||
+// ── BROCHURE KI MAANG ── client in me se kuch bhi likhe to brochure PDF jayegi. Naya shabd jodna ho to yahin jodna.
+const BROCHURE_RE = [
+  // brochure (galat spelling bhi: broucher, brocher, broacher, broshure, brocure, borchure), pdf, catalogue, booklet, presentation
+  /\b(e-?)?(br(o|oa|ou|oo)c?c?(sh|ch)[a-z]*|br(o|oa|ou)cu?re?s?|bo?r?ochure?s?|borchu?re?s?)\b/i,
+  /\b(pdf|cata?e?log(ue)?s?|booklets?|presentations?|ppt|layouts?|lay\s+out)\b/i,
+  // floor plan / flat ka naksha / room configuration / site plan / master plan / 3d plan ...
+  /\b(floor|flat|apartment|unit|building|project|site|master|room|house|ghar|duplex|villa|architectural|architecture|construction|development|2d|3d|[1-5]\s*bhk)\s+(ka\s+|ki\s+|ke\s+)?(floor\s+|development\s+)?(plans?|planning|design|naksha|nakshe|configuration|structure)\b/i,
+  /\b(floor|flat|apartment|unit|building|room|house|ghar)\s+(ka\s+)?map\b/i,
+  /\bproject\s+(ka\s+|ki\s+|ke\s+)?((full|complete|puri|poori|sari|saari)\s+)?(details?|info|information|ja+n?a?ka+ri|overview|specifications?|specs|concept|features?)\b/i,
+  /\b(full|complete|puri|poori|sari|saari)\s+(details?|info|information|ja+n?a?ka+ri)\b/i,
+  /(ब्रोश[ुू]?र|ब्रॉशर|ब्रोच[ुू]?र|पीडीएफ|पी\s*डी\s*एफ|कैटल[ॉाो]?ग|बुकलेट|प्रेज[ेे]ंटेशन|ले\s*-?आउट|नक्शा|नक़्शा|(फ्लोर|फ्लैट|मास्टर|साइट|प्रोजेक्ट|परियोजना)\s*(का\s*|की\s*)?(प्लान|डिज़ाइन|डिजाइन|योजना))/,
+  /(पूरी|सारी|प्रोजेक्ट\s*की|परियोजना\s*की)\s*(पूरी\s*)?जानकारी|(प्रोजेक्ट|परियोजना)\s*(की\s*)?(डिटेल|डीटेल)/
+];
+// "brochure nahi chahiye" / "brochure mil gaya" -> dobara mat bhejo ("nahi mila / nahi aaya" par bhejna hai)
+const isBrochureDeclined = (t) =>
+  /\b(nahi|nhi|nahin|mat)\s+(chahiye|chahie|chaiye|bhejo|bhejna|bhejiye)\b|\b(don'?t|do not|no need)\b/i.test(t) || /नह[ीि]ं?\s*चाहिए/.test(t) ||
+  (/\b(mil\s*(gaya|gya|gyi|gayi)|dekh\s*(liya|li|lunga|lenge)|received|got\s+(it|the)|already)\b/i.test(t) && !/\b(nahi|nhi|not)\b/i.test(t));
+const isBrochureRequest = (t) => !isBrochureDeclined(String(t || '')) && BROCHURE_RE.some((re) => re.test(String(t || '')));
+
+const isDetailsRequest = (t) => isBrochureRequest(t) || (!isBrochureDeclined(t) && isDetailsWord(t));
+const isDetailsWord = (t) =>
+  /\b(ja+n?a?ka+ri|brochure|pdf|details?|jaankari|information|info|floor\s*plan|layouts?|site\s*plan|catalog|catalogue|photos?|pics?|pictures?|images?|tasveer)\b/i.test(t) ||
   (/\b(plans?|naksha|nakshe)\b/i.test(t) && /\b(bhej\w*|send|share|de\s*do|dedo|do|chahiye|chahie|dikha\w*|dijiye|karo|please|pls)\b/i.test(t) && wordCount(t) <= 6) ||   // "plan bhej do" ("visit plan" jaisi baat nahi)
   /(ब्रोशर|डिटेल|जानकारी|लेआउट|फ्लोर\s*प्लान|पीडीएफ)/.test(t);
 
@@ -874,11 +895,11 @@ Client says: "${userMessage}"${(opts.hint || SIZE_HINT_NEEDED(userMessage)) ? `\
 // ════════════════════════════════════════════════
 // SAVE MESSAGE (Realtime CRM)
 // ════════════════════════════════════════════════
-async function saveMessage({ phoneNumber, contactName, direction, content, waMessageId = '', timestamp = new Date(), io = null }) {
+async function saveMessage({ phoneNumber, contactName, direction, content, type = 'text', mediaUrl = '', status, errorReason = '', waMessageId = '', timestamp = new Date(), io = null }) {
   try {
     const update = {
       phoneNumber,
-      lastMessage: content,
+      lastMessage: type === 'document' ? `📄 ${content}` : content,
       lastMessageTime: timestamp,
       lastMessageAt: timestamp
     };
@@ -896,13 +917,15 @@ async function saveMessage({ phoneNumber, contactName, direction, content, waMes
       phoneNumber,
       direction: direction === 'inbound' ? 'inbound' : 'outbound',
       sender: direction === 'inbound' ? 'user' : 'bot',
-      type: 'text',
+      type,
+      mediaUrl,
+      errorReason,
       content,
       text: content,
       body: content,
       message: content,
       waMessageId,
-      status: direction === 'outbound' ? 'sent' : 'received',
+      status: status || (direction === 'outbound' ? 'sent' : 'received'),
       timestamp
     });
 
@@ -1486,7 +1509,7 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
 
   // 1b. Ad ka taiyaar message ("Hello! Can I get more info on this?" jaisa, koi khaas cheez nahi) -> sirf swagat, usi language me jisme client ne likha
   if (state.stage === 'new' && !getPending(phoneNumber) && !state.currentProject && !state.currentInterest && !state.budget && !purposeOf.get(phoneNumber) &&
-    !extractBudget(receivedText) && /[a-z]{3}/i.test(receivedText) && !isGreeting(receivedText) && isGenericOpener(receivedText)) {
+    !extractBudget(receivedText) && /[a-z]{3}/i.test(receivedText) && !isGreeting(receivedText) && !isBrochureRequest(receivedText) && isGenericOpener(receivedText)) {
     console.log('➡️ Branch: ad / generic opener -> welcome');
     state.stage = 'browsing';
     await saveState(state);
@@ -1535,7 +1558,18 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
   }
 
   // 2. Pending offers (visit / senior call / which project)
-  const pending = getPending(phoneNumber);
+  let pending = getPending(phoneNumber);
+
+  // Brochure / layout / floor plan maanga: "site layout" ka "site" visit na samjha jaye, "floor plan" inventory me na jaye.
+  // Saath me visit / price / location bhi poochha ho to pehle uska jawab, brochure uske baad (attachBrochure).
+  const wantsBrochure = isBrochureRequest(receivedText);
+  const alsoAsksOther = isPriceQuery(receivedText) || isVisitRequest(receivedText) || isOfficeRequest(receivedText) || isDirectBDMRequest(receivedText) ||
+    /\b(milta|milunga|aaunga|aaungi|location|address|kahan|where)\b/i.test(receivedText);
+  const brochureOnly = wantsBrochure && !alsoAsksOther;
+  if (brochureOnly && pending && ['expert_or_visit', 'bdm', 'visit', 'visit_project', 'price_project', 'location_project'].includes(pending.type)) {
+    clearPending(phoneNumber);
+    pending = null;
+  }
 
   // Client ne jaldi-jaldi kai message bheje (jaise "2 bhk ews flats price ??", "Plots price ?", "Both") -> sab ko ek saath padh ke EK hi jawab.
   // Sirf tab jab koi flow beech me na ho (pending sawaal / visit scheduling) aur messages me sawaal ho; baaki sab rule wale rasta pehle jaisa.
@@ -1758,7 +1792,7 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
   }
 
   // 4b. Bot ke sawaal par "nahi" -> Gemini ko dobara jawab dohrane nahi dena
-  if (isNegative(receivedText) && !state.askingVisitDate && !state.askingVisitTime) {
+  if (!brochureOnly && isNegative(receivedText) && !state.askingVisitDate && !state.askingVisitTime) {
     let lastBot = '';
     try { lastBot = await getLastBotMessage(phoneNumber); } catch (_) { }
     // bot ne pehle hi "No problem / Koi baat nahi" bola tha aur client phir "nahi" bola -> seedha dhanyavad
@@ -1780,13 +1814,13 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
   }
 
   // 5. New visit request
-  if (isVisitRequest(receivedText) && !isInventoryDetailQuery(receivedText)) {
+  if (!brochureOnly && isVisitRequest(receivedText) && !isInventoryDetailQuery(receivedText)) {
     console.log('➡️ Branch: visit request');
     return startVisitFlow(phoneNumber, state, lang);
   }
 
   // 5b. Price objection → caring AI reply (never the canned price card again)
-  if (isPriceObjection(receivedText)) {
+  if (!brochureOnly && isPriceObjection(receivedText)) {
     console.log('➡️ Branch: price objection');
     updateLead(phoneNumber, {
       status: '💰 Price Concern',
@@ -1796,7 +1830,7 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
   }
 
   // 10a. Size puchha (koi khaas size/corner/facing nahi) -> sabse chhota se sabse bada size, sheet se
-  if (SIZE_HINT_NEEDED(receivedText) && wordCount(receivedText) <= 8 && !/\b(corner|facing|east|west|north|south|purab|paschim|uttar|dakshin|available|bacha|bache)\b/i.test(receivedText)) {
+  if (!brochureOnly && SIZE_HINT_NEEDED(receivedText) && wordCount(receivedText) <= 8 && !/\b(corner|facing|east|west|north|south|purab|paschim|uttar|dakshin|available|bacha|bache)\b/i.test(receivedText)) {
     const sizeTarget = detectedProject || currentProjectData;
     if (sizeTarget) {
       const range = await getSizeRange(sizeTarget.name);
@@ -1808,13 +1842,13 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
   }
 
   // 6. Inventory / plot detail / availability / math → Gemini with live sheet
-  if (isInventoryDetailQuery(receivedText) || (isPriceQuery(receivedText) && needsMathOrSpecifics(receivedText))) {
+  if (!brochureOnly && isInventoryDetailQuery(receivedText) || (isPriceQuery(receivedText) && needsMathOrSpecifics(receivedText))) {
     console.log('➡️ Branch: inventory → Gemini');
     return askGemini(phoneNumber, receivedText, state, lang, { prefs });
   }
 
   // 7. Location
-  if (isLocationRequest(receivedText)) {
+  if (!brochureOnly && isLocationRequest(receivedText)) {
     console.log('➡️ Branch: location');
     if (/\boffice\b/i.test(receivedText)) return R([buildOfficeReply(lang, state.name, true)]);
     const target = detectedProject || currentProjectData || suggestedProjectData(phoneNumber);
@@ -2053,7 +2087,14 @@ async function sendDetailsAndAsk(phoneNumber, projectName, media, lang, io, skip
       const item = checked[key];
       if (!item || !item.url) continue;
       let ok = false;
-      try { ok = await sendPDF(phoneNumber, withFileVersion(item.url), item.filename); } catch (e) { console.error(`❌ ${projectName} ${key} PDF error:`, e.message); }
+      let errorReason = '';
+      try { ok = await sendPDF(phoneNumber, withFileVersion(item.url), item.filename, '', (reason) => { errorReason = reason; }); }
+      catch (e) { errorReason = e.message; console.error(`❌ ${projectName} ${key} PDF error:`, e.message); }
+      // Dashboard ki chat me PDF dikhe (na jaye to wajah ke saath "failed" dikhe)
+      await saveMessage({
+        phoneNumber, direction: 'outbound', type: 'document', content: item.filename, mediaUrl: item.url,
+        waMessageId: typeof ok === 'string' ? ok : '', status: ok ? 'sent' : 'failed', errorReason, io
+      });
       console.log(`📄 ${projectName} ${key} PDF ${ok ? 'BHEJ DIYA' : 'NAHI GAYA'} → ${withFileVersion(item.url)}`);
       if (ok) sentAny = true;
       await wait(1200);
@@ -2207,7 +2248,7 @@ function isDuplicateInbound(phone, text) {
   const now = Date.now();
   const t = norm(text);
   const prev = recentInbound.get(phone);
-  const windowMs = t.length >= 12 ? 120000 : 10000;
+  const windowMs = t.length >= 12 && !isBrochureRequest(text) ? 120000 : 10000;   // brochure dobara maange to chup nahi rehna
   if (prev && prev.text === t && now - prev.at < windowMs) return true;   // 'at' ko badalte nahi, window pehle jawab se gini jaati hai
   recentInbound.set(phone, { text: t, at: now });
   return false;
@@ -2273,10 +2314,21 @@ async function handleIncoming(message, value, io) {
 }
 
 // Message samajhna + jawab bhejna (ek message ho ya kai messages jod kar)
+// Client ne brochure ke saath kuch aur bhi poochha (price / location / visit) -> us jawab ke baad brochure bhi bhejo
+async function attachBrochure(phoneNumber, text, result, io) {
+  if (!result || result.after || !isBrochureRequest(text)) return result;
+  const state = await getUserState(phoneNumber).catch(() => null);
+  const media = state && PROJECT_MEDIA[state.currentProject];
+  if (!media) return result;
+  result.after = () => sendDetailsAndAsk(phoneNumber, state.currentProject, media, langLock.get(phoneNumber) || 'hinglish', io, true);
+  return result;
+}
+
 async function runPipeline(phoneNumber, userName, receivedText, io, opts) {
   let result;
   try {
     result = await processMessage(phoneNumber, userName, receivedText, io, opts);
+    result = await attachBrochure(phoneNumber, receivedText, result, io);
   } catch (err) {
     console.error('❌ processMessage crashed:', err);
     result = R([humanFallback('hinglish')]);
@@ -2355,6 +2407,32 @@ async function handleIncomingBatch(items, io) {
 }
 
 // ════════════════════════════════════════════════
+// DELIVERY STATUS (WhatsApp batata hai: sent / delivered / read / failed)
+// WhatsApp link lene ke baad bhi PDF fail kar sakta hai; wo sirf yahin pata chalta hai.
+// ════════════════════════════════════════════════
+const STATUS_BEFORE = {                       // naya status -> kin purane status par lagega (read se wapas delivered na ho)
+  sent: [],
+  delivered: ['sent', 'failed'],
+  read: ['sent', 'delivered', 'failed'],
+  failed: ['sent']
+};
+async function applyDeliveryStatus(st, io, retry = true) {
+  const allowed = STATUS_BEFORE[st?.status];
+  if (!st?.id || !allowed || !allowed.length) return;
+  const err = st.errors?.[0];
+  const errorReason = st.status === 'failed' ? (err?.error_data?.details || err?.message || err?.title || 'Unknown error') : '';
+  if (st.status === 'failed' && retry) console.error(`❌ WhatsApp delivery failed to ${st.recipient_id}: [${err?.code || '-'}] ${errorReason}`);
+  const updated = await Message.findOneAndUpdate(
+    { waMessageId: st.id, direction: 'outbound', status: { $in: allowed } },
+    { status: st.status, errorReason },
+    { returnDocument: 'after' }
+  );
+  if (updated) { if (io) io.emit('message_status', updated); return; }
+  // status kabhi kabhi message save hone se pehle aa jata hai -> ek baar thodi der baad phir dekho
+  if (retry) setTimeout(() => applyDeliveryStatus(st, io, false).catch((e) => console.error('Status update error:', e.message)), 3000);
+}
+
+// ════════════════════════════════════════════════
 // WEBHOOK
 // ════════════════════════════════════════════════
 exports.handleWebhook = async (req, res) => {
@@ -2376,7 +2454,10 @@ exports.handleWebhook = async (req, res) => {
     for (const entry of body.entry || []) {
       for (const change of entry.changes || []) {
         const value = change.value;
-        if (!value?.messages?.length) continue; // status updates etc.
+        for (const st of value?.statuses || []) {
+          applyDeliveryStatus(st, io).catch((e) => console.error('Status update error:', e.message));
+        }
+        if (!value?.messages?.length) continue;
 
         for (const message of value.messages) {
           if (!message?.from || alreadySeen(message.id)) continue;

@@ -242,13 +242,14 @@ async function sendReply(to, text) {
 // ═══════════════════════════════════════
 // SEND PDF (URL Encoding Added)
 // ═══════════════════════════════════════
-async function sendPDF(to, pdfUrl, filename, caption = '') {
+// Kamyab: WhatsApp message id (ya true). Fail: false, aur wajah onError(reason) me.
+async function sendPDF(to, pdfUrl, filename, caption = '', onError = null) {
   try {
     // 💡 URL ke spaces ko %20 me convert karta hai (Meta API requirements)
     const cleanUrl = encodeURI(pdfUrl);
     console.log(`🔗 Meta PDF Link: ${cleanUrl}`);
 
-    await axios.post(META_API_URL, {
+    const waRes = await axios.post(META_API_URL, {
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
       to,
@@ -267,9 +268,10 @@ async function sendPDF(to, pdfUrl, filename, caption = '') {
     });
     
     console.log(`📄 PDF sent successfully: ${filename}`);
-    return true;
+    return waRes.data?.messages?.[0]?.id || true;
   } catch (err) {
     console.error(`❌ PDF send failed for ${filename}:`, err.response?.data?.error?.message || err.message);
+    if (onError) onError(err.response?.data?.error?.message || err.message);
     if (err.response?.data) {
       console.error('🔍 Meta API Error Details:', JSON.stringify(err.response.data, null, 2));
     }

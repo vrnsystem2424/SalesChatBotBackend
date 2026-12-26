@@ -429,6 +429,44 @@
   margin-top: 4px;
 }
 
+.file-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.15);
+  color: inherit;
+  text-decoration: none;
+}
+
+.file-card:hover {
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.file-card svg {
+  flex-shrink: 0;
+}
+
+.file-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.file-status {
+  display: block;
+  font-size: 11px;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+
+.file-status.failed {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #b91c1c;
+  color: #ffffff;
+}
+
 .chat-input-container {
   padding: 14px 20px;
   background: var(--bg-card);
