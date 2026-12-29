@@ -16,21 +16,48 @@ function getISTTimestamp() {
 // ────────────────────────────────────────────────
 // FIND LEAD ROW BY PHONE
 // ────────────────────────────────────────────────
+// Google Sheets ki "read requests per minute" limit hoti hai. Har message par kai baar poori Leads sheet padhne se limit cross ho jati thi
+// (tab price / inventory padhna bhi fail ho jata tha). Isliye: 5 second tak wahi padha hua data chalta hai, ek saath aayi requests ek hi read share karti hain,
+// aur koi bhi write hote hi cache hat jata hai.
+const LEADS_CACHE_MS = 5000;
+let leadsCache = null;
+let leadsInflight = null;
+let leadsVersion = 0;
+const invalidateLeads = () => { leadsVersion++; leadsCache = null; };
+async function readLeadRows() {
+  if (leadsCache && Date.now() - leadsCache.at < LEADS_CACHE_MS) return leadsCache.rows;
+  if (!leadsInflight) {
+    const v = leadsVersion;
+    leadsInflight = (async () => {
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          const response = await sheets.spreadsheets.values.get({ spreadsheetId, range: `${SHEET_NAME}!A:J` });
+          const rows = response.data.values || [];
+          if (v === leadsVersion) leadsCache = { rows, at: Date.now() };
+          return rows;
+        } catch (err) {
+          const quota = err && (err.code === 429 || /quota|rate limit|too many/i.test(String(err.message)));
+          if (!quota || attempt === 3) throw err;
+          console.log(`⏳ Sheets read limit, ${attempt * 2} second baad dobara`);
+          await new Promise((r) => setTimeout(r, attempt * 2000));
+        }
+      }
+    })().finally(() => { leadsInflight = null; });
+  }
+  return leadsInflight;
+}
+
 async function findLeadRowByPhone(phone) {
   try {
     if (!spreadsheetId) return null;
 
-    const response = await sheets.spreadsheets.values.get({
-      spreadsheetId,
-      range: `${SHEET_NAME}!A:J`,
-    });
-
-    const rows = response.data.values || [];
+    const rows = await readLeadRows();
     const cleanPhone = String(phone).replace(/[^0-9]/g, '');
 
     for (let i = 1; i < rows.length; i++) { // Skip header
-      const rowPhone = String(rows[i][2] || '').replace(/[^0-9]/g, '');
-      if (rowPhone === cleanPhone) {
+      // contact number column me "pehla number / alternate number" ho sakta hai -> koi bhi match kare
+      const phones = String(rows[i][2] || '').split('/').map((x) => x.replace(/[^0-9]/g, '')).filter(Boolean);
+      if (phones.includes(cleanPhone)) {
         return { rowNumber: i + 1, data: rows[i] };
       }
     }
@@ -44,9 +71,11 @@ async function findLeadRowByPhone(phone) {
 // ────────────────────────────────────────────────
 // ✅ CREATE HEADERS (One-time setup)
 // ────────────────────────────────────────────────
+let headersChecked = false;   // headers ek baar check hone ke baad har message par dobara read nahi
 async function ensureHeaders() {
   try {
     if (!spreadsheetId) return false;
+    if (headersChecked) return true;
 
     const headers = [
       'Timestamp', 'Name', 'Phone', 'Interest', 'Project',
@@ -67,6 +96,7 @@ async function ensureHeaders() {
       });
       console.log('✅ Headers created in sheet');
     }
+    headersChecked = true;
     return true;
   } catch (err) {
     console.error('❌ Headers error:', err.message);
@@ -112,6 +142,7 @@ async function createNewLead(phoneNumber, name, firstMessage) {
       insertDataOption: 'INSERT_ROWS',
       requestBody: { values: [row] }
     });
+    invalidateLeads();
 
     console.log(`✅ NEW LEAD created: ${name} (${phoneNumber})`);
     return true;
@@ -151,6 +182,24 @@ async function updateLead(phoneNumber, updates) {
     };
 
     const updatePromises = [];
+
+    // Alternate calling number: contact number column (C) me "/" laga kar jod do (pehla number waisa hi rehta hai)
+    if (updates.altNumber) {
+      const alt = String(updates.altNumber).replace(/[^0-9]/g, '').slice(-10);
+      const cur = String(currentData[2] || '').trim();
+      const have = cur.split('/').map((x) => x.replace(/[^0-9]/g, '').slice(-10));
+      if (alt.length === 10 && !have.includes(alt)) {
+        updatePromises.push(
+          sheets.spreadsheets.values.update({
+            spreadsheetId,
+            range: `${SHEET_NAME}!C${row}`,
+            valueInputOption: 'RAW',
+            requestBody: { values: [[`${cur} / ${alt}`]] }
+          })
+        );
+        console.log(`   📞 alternate number: "${cur}" → "${cur} / ${alt}"`);
+      }
+    }
 
     // Update provided fields
     for (const [key, value] of Object.entries(updates)) {
@@ -192,7 +241,9 @@ async function updateLead(phoneNumber, updates) {
     );
 
     if (updatePromises.length > 0) {
+      invalidateLeads();
       await Promise.all(updatePromises);
+      invalidateLeads();
       console.log(`✅ Lead updated (row ${row}): ${phoneNumber}`);
     }
 

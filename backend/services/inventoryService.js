@@ -5,13 +5,29 @@ const INVENTORY_TAB = process.env.INVENTORY_TAB || 'MASTER DATABASE';
 const PROJECT_DETAILS_TAB = process.env.PROJECT_DETAILS_TAB || 'All project data';
 const RANGE_END = process.env.SHEET_RANGE_END || 'Z5000'; // was Z500 (rows after 500 were never loaded)
 
-// 5 minutes cache
-const CACHE_DURATION = 5 * 60 * 1000;
+// Sheet har REFRESH_EVERY_MS me khud background me padhi jaati hai (client ke message ka intezaar nahi).
+// Padhna fail ho to pichhla sahi data chalta rahe; data disk par bhi save hota hai (server restart ke baad bhi mile).
+const fs = require('fs');
+const path = require('path');
+const CACHE_FILE = path.join(__dirname, '..', '.inventory_cache.json');
+const REFRESH_EVERY_MS = 2 * 60 * 1000;   // 2 minute
+const RETRY_AFTER_FAIL_MS = 30 * 1000;    // fail hone par 30 second baad dobara
 let masterDatabaseCache = null;
 let projectDetailsCache = null;
 let parsedCache = null;
 let lastFetchTime = 0;
+let lastOkAt = 0;
 let inflight = null;
+
+try {
+  const saved = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'));
+  if (saved && Array.isArray(saved.master) && saved.master.length) {
+    masterDatabaseCache = saved.master;
+    projectDetailsCache = Array.isArray(saved.project) ? saved.project : [];
+    lastOkAt = saved.at || 0;
+    console.log(`💾 Inventory: pichhla saved data file se liya (${masterDatabaseCache.length} rows, ${new Date(lastOkAt).toISOString()})`);
+  }
+} catch (_) { /* file nahi hai to koi baat nahi */ }
 
 // Size limits for what is sent to Gemini
 const MAX_INFO_CHARS = 14000;
@@ -64,45 +80,67 @@ async function resolveTabTitle(wanted) {
   );
 }
 
-async function readTab(tab, previous) {
+async function readTab(tab) {
   try {
     const title = await resolveTabTitle(tab);
     if (!title) {
+      tabTitles = null;   // agli baar tab list dobara padho
       console.error(`❌ Tab '${tab}' not found. Set the exact tab name in .env (INVENTORY_TAB / PROJECT_DETAILS_TAB).`);
-      return previous || [];
+      return null;
     }
     const res = await sheets.spreadsheets.values.get({
       spreadsheetId: INVENTORY_SHEET_ID,
       range: `'${title.replace(/'/g, "''")}'`
     });
-    return res.data.values || [];
+    const rows = res.data.values || [];
+    return rows.length ? rows : null;   // khaali jawab ko fail maano, purana data na mitao
   } catch (e) {
+    tabTitles = null;
     console.error(`❌ Could not read tab '${tab}':`, e.message);
-    return previous || [];
+    return null;
   }
 }
 
-async function fetchAllSheetTabs(forceRefresh = false) {
-  const now = Date.now();
-  if (!forceRefresh && masterDatabaseCache && now - lastFetchTime < CACHE_DURATION) {
-    return { masterRows: masterDatabaseCache, projectRows: projectDetailsCache };
-  }
-  if (!inflight) {
-    inflight = (async () => {
-      console.log(`🔄 Fetching data from Google Sheets ('${INVENTORY_TAB}' & '${PROJECT_DETAILS_TAB}')...`);
-      const [m, p] = await Promise.all([
-        readTab(INVENTORY_TAB, masterDatabaseCache),
-        readTab(PROJECT_DETAILS_TAB, projectDetailsCache)
-      ]);
-      masterDatabaseCache = m;
-      projectDetailsCache = p;
-      parsedCache = null;
+// Sheet se naya data padho. Jo tab theek padha gaya sirf wahi badlo; fail hua to pichhla data waisa hi rahe.
+function refreshFromSheet() {
+  if (inflight) return inflight;
+  inflight = (async () => {
+    const [m, p] = await Promise.all([readTab(INVENTORY_TAB), readTab(PROJECT_DETAILS_TAB)]);
+    let changed = false;
+    if (m) { masterDatabaseCache = m; changed = true; }
+    if (p) { projectDetailsCache = p; changed = true; }
+    if (m && p) {
       lastFetchTime = Date.now();
-    })().finally(() => { inflight = null; });
+      lastOkAt = lastFetchTime;
+    } else {
+      lastFetchTime = Date.now() - REFRESH_EVERY_MS + RETRY_AFTER_FAIL_MS;   // jaldi dobara koshish
+      console.warn(`⚠️ Sheet poori nahi padh paya, ${masterDatabaseCache ? 'pichhla sahi data chal raha hai' : 'abhi koi data nahi'}.`);
+    }
+    if (changed) {
+      parsedCache = null;
+      if (masterDatabaseCache && masterDatabaseCache.length) {
+        try { fs.writeFileSync(CACHE_FILE, JSON.stringify({ at: lastOkAt || Date.now(), master: masterDatabaseCache, project: projectDetailsCache || [] })); }
+        catch (e) { console.warn('⚠️ Inventory file save nahi hui:', e.message); }
+      }
+    }
+  })().catch((e) => console.error('❌ Inventory refresh error:', e.message)).finally(() => { inflight = null; });
+  return inflight;
+}
+
+async function fetchAllSheetTabs(forceRefresh = false) {
+  const stale = Date.now() - lastFetchTime >= REFRESH_EVERY_MS;
+  if (!masterDatabaseCache || forceRefresh) {
+    await refreshFromSheet();                 // pehli baar / zabardasti: data aane tak ruko
+  } else if (stale) {
+    refreshFromSheet();                       // purana data turant do, naya background me aa jayega
   }
-  await inflight;
   return { masterRows: masterDatabaseCache || [], projectRows: projectDetailsCache || [] };
 }
+
+// Server chalte hi aur phir har 2 minute me sheet khud padhte raho
+refreshFromSheet();
+const _inventoryTimer = setInterval(() => { refreshFromSheet(); }, REFRESH_EVERY_MS);
+if (_inventoryTimer.unref) _inventoryTimer.unref();
 
 // ────────────────────────────────────────────────
 // PARSE INTO STRUCTURED DATA (every non-empty column is kept)

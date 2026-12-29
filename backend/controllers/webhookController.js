@@ -1,4 +1,3 @@
-// const PROJECT_LOCATIONS = { find project location and update Location 
 const axios = require('axios');
 const fs = require('fs');
 const path = require('path');
@@ -96,8 +95,8 @@ const PROJECT_LOCATIONS = {
     name: 'Ultimate Heights',
     area: 'Bawadia Kalan, Bhopal',
     link: 'https://maps.app.goo.gl/ZxcP5z6tJLHgdFFdA',
-    type: 'Flats (3-4 BHK)',
-    keywords: ['ultimate heights', 'ultimate hights', 'ultimate hieghts', 'ultimate height', 'ultimate hight', 'ultimate heigh', 'heights', 'height', 'hights', 'hight', 'bawadia', 'bawadiya', 'हाइट्स', 'हाइट', 'हाईट्स']
+    type: 'Flats (4 BHK) and Pent House',
+    keywords: ['ultimate heights', 'ultimate hights', 'ultimate hieghts', 'ultimate height', 'ultimate hight', 'ultimate heigh', 'ultimate higts', 'ultimate higt', 'higts', 'higt', 'heigts', 'heigt', 'hieght', 'hieghts', 'heits', 'heights', 'height', 'hights', 'hight', 'bawadia', 'bawadiya', 'हाइट्स', 'हाइट', 'हाईट्स']
   },
   'signature heritage': {
     name: 'Signature Heritage',
@@ -115,7 +114,7 @@ const PROJECT_LOCATIONS = {
   },
   'ultimate english villas': {
     name: 'Ultimate English Villas',
-    area: 'Borda, Bhopal',
+    area: 'Borda, Kolar Road, Bhopal',
     link: 'https://maps.app.goo.gl/8zFQoDz1Jeaf2yX47',
     type: '2 BHK Flats',
     keywords: ['ultimate english', 'english villas', 'english villa', 'villas', 'villa', 'borda', 'विलास', 'विला', 'इंग्लिश']
@@ -144,6 +143,26 @@ try {
     console.log(`💾 Price: pichhla sheet wala price file se liya (${Object.keys(cached.prices).length} projects, ${cached.savedAt || ''})`);
   }
 } catch (e) { /* pehli baar file nahi hogi */ }
+// Price ka ek aur backup MongoDB me (hosting par restart / naya deploy hone par file ud jaati hai, database nahi udta)
+function priceDbModel() {
+  return mongoose.models.SheetPriceCache || mongoose.model('SheetPriceCache', new mongoose.Schema({
+    key: { type: String, unique: true },
+    prices: { type: mongoose.Schema.Types.Mixed, default: {} },
+    savedAt: { type: Date, default: Date.now }
+  }, { minimize: false }));
+}
+async function loadPricesFromDb() {
+  try {
+    const doc = await Promise.race([priceDbModel().findOne({ key: 'prices' }).lean(), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 4000))]);
+    if (doc && doc.prices && Object.keys(doc.prices).length) {
+      LIVE_PRICES = doc.prices;
+      console.log(`💾 Price: pichhla sheet wala price database se liya (${Object.keys(doc.prices).length} projects, ${doc.savedAt || ''})`);
+      return true;
+    }
+  } catch (e) { console.log('⚠️ Price database backup nahi padh paya:', e.message); }
+  return false;
+}
+let priceRetryTimer = null;
 const lettersOnly = (v) => String(v == null ? '' : v).toLowerCase().replace(/[^a-z]/g, '');
 async function refreshLivePrices() {
   try {
@@ -167,18 +186,24 @@ async function refreshLivePrices() {
       const v = String(r[cValue] || '').replace(/\r/g, '').trim().split(/\s*\n\s*/).filter(Boolean).join(' | ');
       if (v && !/^(blank|na|n\/a|-)$/i.test(v)) found[name.toLowerCase()] = v;
     }
+    if (!Object.keys(found).length && Object.keys(LIVE_PRICES).length) {   // sheet padhi gayi par koi price row nahi mili -> pichhle sahi price na hatao
+      console.log('⚠️ Price sheet me koi "Rate(s) quoted" row nahi mili, pichhle price hi chalenge');
+      return;
+    }
     LIVE_PRICES = found;
     livePricesAt = Date.now();
+    try { priceDbModel().findOneAndUpdate({ key: 'prices' }, { prices: found, savedAt: new Date() }, { upsert: true }).catch(() => { }); } catch (e) { /* DB na ho to koi baat nahi */ }
     try { fs.writeFileSync(PRICE_CACHE_FILE, JSON.stringify({ savedAt: new Date().toISOString(), prices: found })); } catch (e) { /* file na likh paye to koi baat nahi */ }
     console.log(`📗 Price sheet se load hua: ${Object.keys(found).length} projects`);
   } catch (e) {
     console.log(`⚠️ Price sheet nahi padh paya, ${Object.keys(LIVE_PRICES).length ? 'pichhla sheet wala (saved) price chalega' : 'price nahi bataya jayega (Gemini team-confirm bolega)'}: ${e.message}`);
+    if (!Object.keys(LIVE_PRICES).length) await loadPricesFromDb();   // file bhi nahi mili to database wala backup
+    if (!priceRetryTimer) priceRetryTimer = setTimeout(() => { priceRetryTimer = null; refreshLivePrices(); }, 20 * 1000);   // 1 minute ka intezaar nahi, 20 second me dobara
   }
 }
 const getPrice = (name) => LIVE_PRICES[String(name || '').toLowerCase().trim()] || null;
 
-// Hamare paas kitne budget ki property hai (client budget na bataye tab yahi bola jata hai). Prices badle to yahin badalna.
-const PROPERTY_RANGE = { hinglish: '25 lakh se 2 Cr', english: '₹25 lakh to ₹2 Cr' };
+// Price / budget range code me nahi likha jaata: sirf Google Sheet se (price ke liye refreshLivePrices / STARTING PRICES).
 
 const PROJECT_MEDIA = {
   'Ultimate Heights': {
@@ -205,7 +230,7 @@ const wordCount = (t) => norm(t).split(/\s+/).filter(Boolean).length;
 const HINGLISH_MARKERS = /\b(hai|hain|ha|hu|hun|nhi|nahi|kya|ka|ke|ki|ko|me|mein|aap|apna|apka|batao|bataiye|bataye|chahiye|chahta|chahte|kitne|kitna|kitni|kon|kaun|kaunsa|kahan|kaha|kab|kal|aaj|parso|abhi|wala|wali|bale|baat|dekhna|dekhne|rha|rhi|raha|rahi|karo|kijiye|kar|do|dijiye|haan|han|acha|accha|theek|thik|sahi|mujhe|muje|mera|meri|hume|humko|yahan|wahan|bhi|aur|lekin|par|se)\b/i;
 
 // "me / do / ha / han / kar / par / kon / se / hu" English me bhi aate hain ("tell me", "do you") -> inhe Hinglish ka pakka sanket nahi maante
-const HINGLISH_STRONG = /\b(hai|hain|hun|nhi|nahi|kya|ka|ke|ki|ko|mein|aap|apna|apka|batao|bataiye|bataye|chahiye|chahta|chahte|kitne|kitna|kitni|kaun|kaunsa|kahan|kaha|kab|kal|aaj|parso|abhi|wala|wali|baat|dekhna|dekhne|rha|rhi|raha|rahi|karo|kijiye|dijiye|haan|acha|accha|theek|thik|sahi|mujhe|muje|mera|meri|hume|humko|yahan|wahan|bhi|aur|lekin|bhejo|bhej|dikhao|batayen|batayein|chahie|kar|karna|karenge|karunga|krna|dekhenge|dekhege|dekhna|lena|lene|milta|milunga|aaunga|aapse|aapko|kisko|kisse|karu|kru|karungi|karwa|karva|krwa|krva|karao|hamare|humare|mere|hme|hmko|bta|btao|bata|konsa|kaunsa|kitni|doori|lagegi|lgegi)\b/i;
+const HINGLISH_STRONG = /\b(kis|jagha|jagah|aana|aane|aaye|hoga|hogi|honge|padega|padegi|lagega|lagegi|rahega|rahegi|batayega|toh|rahe|mere|chalega|milega|milenge|kuch|koi|kaise|kyu|kyun|kyon|lena|dena|liye|dikha|dikhao|dikhana|dekha|dikhaye|bhi|hai|hain|hun|nhi|nahi|kya|ka|ke|ki|ko|mein|aap|apna|apka|batao|bataiye|bataye|chahiye|chahta|chahte|kitne|kitna|kitni|kaun|kaunsa|kahan|kaha|kab|kal|aaj|parso|abhi|wala|wali|baat|dekhna|dekhne|rha|rhi|raha|rahi|karo|kijiye|dijiye|haan|acha|accha|theek|thik|sahi|mujhe|muje|mera|meri|hume|humko|yahan|wahan|bhi|aur|lekin|bhejo|bhej|dikhao|batayen|batayein|chahie|kar|karna|karenge|karunga|krna|dekhenge|dekhege|dekhna|lena|lene|milta|milunga|aaunga|aapse|aapko|kisko|kisse|karu|kru|karungi|karwa|karva|krwa|krva|karao|hamare|humare|mere|hme|hmko|bta|btao|bata|konsa|kaunsa|kitni|doori|lagegi|lgegi)\b/i;
 function detectLanguage(text, previous) {
   if (/[\u0900-\u097F]/.test(text)) return 'hinglish';
   if (HINGLISH_STRONG.test(text)) return 'hinglish';
@@ -216,10 +241,10 @@ function detectLanguage(text, previous) {
 const RUDE_RE = /\b(madarchod|behenchod|bhosdi\w*|chutiya\w*|gandu|randi|fuck\w*|bastard|harami\w*|kutta|kamina|bsdk|mc|bc)\b/i;
 const isRude = (t) => RUDE_RE.test(t);
 
-const AFFIRM_RE = /^(haan+|han+|ha|haa|yes|yep|yeah|yup|sure|ok|okay|ji|ji haan|ji ha|bilkul|sahi|theek hai|thik hai|kar do|kijiye|kardo|zaroor|please|done|chalega|theek hai kar do|(?:haan?\s*)?(?:kar|kr|karwa|karva|krwa|krva|kra|karwao|karao)\s*(?:do|dijiye|dijiyega|dena|den|dijie))[\s.!]*$/i;
-const NEGATIVE_RE = /^(nahi|nhi|no|nope|na|abhi nahi|abhi nhi|baad me|later|not now|rehne do|no,? thanks?|no,? thank you|nope,? thanks?|nothing|nothing else|that'?s all|thats all|bas|bas itna hi|kuch nahi|kuch nhi|nahi chahiye|nhi chahiye|nahi,? dhanyavad|nahi,? shukriya)[\s.!]*$/i;
-const isAffirmative = (t) => AFFIRM_RE.test(norm(t));
-const isNegative = (t) => NEGATIVE_RE.test(norm(t));
+const AFFIRM_RE = /^(हां|हाँ|हा|जी\s*हां|जी\s*हाँ|ठीक\s*है|बिल्कुल|ज़रूर|जरूर|ओके|ओ\s*के|कर\s*दो|करवा\s*दो|कर\s*दीजिए|haan+|han+|ha|haa|yes|yep|yeah|yup|sure|ok|okay|ji|ji haan|ji ha|bilkul|sahi|theek hai|thik hai|kar do|kijiye|kardo|zaroor|please|done|chalega|theek hai kar do|(?:haan?\s*)?(?:kar|kr|karwa|karva|krwa|krva|kra|karwao|karao)\s*(?:do|dijiye|dijiyega|dena|den|dijie))[\s.!]*$/i;
+const NEGATIVE_RE = /^(नहीं|नही|नहीं\s*चाहिए|अभी\s*नहीं|बाद\s*में|nahi|nhi|no|nope|na|abhi nahi|abhi nhi|baad me|later|not now|rehne do|no,? thanks?|no,? thank you|nope,? thanks?|nothing|nothing else|that'?s all|thats all|bas|bas itna hi|kuch nahi|kuch nhi|nahi chahiye|nhi chahiye|nahi,? dhanyavad|nahi,? shukriya)[\s.!]*$/i;
+const isAffirmative = (t) => AFFIRM_RE.test(norm(t).replace(/[।!.]+\s*$/, ''));
+const isNegative = (t) => NEGATIVE_RE.test(norm(t).replace(/[।!.]+\s*$/, ''));
 
 const isGreeting = (t) =>
   wordCount(t) <= 5 &&
@@ -239,8 +264,13 @@ const isGenericOpener = (t) => {
 };
 
 const isDirectBDMRequest = (t) =>
+  /\b(connect\s+me\s+(to|with)\s+(an?\s+|the\s+|your\s+)?(agent|expert|executive|representative|advisor|someone|person|human|senior|manager)|(talk|speak)\s+(to|with)\s+(an?\s+|the\s+|your\s+)?(agent|executive|representative|advisor|human))\b/i.test(t) ||
+  /\b(experts?\s*(se|ko)|expert\s*connect|connect\s*(me|karo|kar\s*do|karwa\w*|kr\s*do)\s*(to\s*)?(expert|agent)?)\b/i.test(t) ||
   /\b(bdm|sales team|senior se|manager se|owner se|call me|callback|call back|call karo|call kar do|call kijiye|phone karo|talk to (someone|senior|manager)|speak to (someone|senior|manager)|baat karni|baat karna|baat karwa|baat kara)\b/i.test(t) ||
   /(एक्सपर्ट|एक्स्पर्ट|सीनियर\s*से|मैनेजर\s*से|बात\s*करनी|बात\s*करना|बात\s*करवा|कॉल\s*कर)/.test(t);
+
+// "aap puch ke batao / confirm karke batao" -> khali waada nahi, expert follow-up (BDM) maana jata hai
+const isAskAndTell = (t) => /\b(p(?:u|oo|o)n?ch+h?\s*(ke|k|kar|kr)\s*(bata\w*|btao|btana)|confirm\s*(kar\s*ke|karke|kr\s*ke|kr\s*k)\s*(bata\w*|btao)|check\s*(kar\s*ke|karke|kr\s*ke)\s*(bata\w*|btao)|pata\s*(kar\s*ke|karke|kr\s*ke)\s*(bata\w*|btao))/i.test(t) || /पू[ंँ]?छ\s*(के|कर)\s*(बता|बताओ|बताइए|बताइये|बताना)/.test(t);
 
 const isLocationRequest = (t) =>
   /\b(location|address|map|kahan|kahaan|kidhar|where|direction|directions|locate|located)\b/i.test(t) ||
@@ -259,7 +289,7 @@ const isOfficeRequest = (t) => {
 // Client ne office ki LOCATION / map / link maangi (sirf "kahan hai" nahi)
 const isOfficeLocationShare = (t) => /\b(location|map|link|pin|direction|directions|route|navigate|bhejo|bhej\s*do|send)\b/i.test(t);
 
-const isPriceQuery = (t) => /\b(price|pricing|rate|rates|cost|kimat|keemat|qeemat|daam|dam|bhav|bhaav)\b/i.test(t) || /\bkitne\s*(me|mein|ka|ki|ke)\b/i.test(t) || /\bkitna\s*(padega|lagega|pdega|lgega)\b/i.test(t) || /(प्राइस|कीमत|क़ीमत|दाम|रेट|मूल्य)/.test(t);
+const isPriceQuery = (t) => /\b(price|pricing|rate|rates|cost|kimat|keemat|qeemat|daam|dam|bhav|bhaav)\b/i.test(t) || /\bkitne\s*(me|mein|ka|ki|ke|tak|tk)\b/i.test(t) || /\bkitna\s*(tak|tk)\b/i.test(t) || /\bkitna\s*(padega|lagega|pdega|lgega)\b/i.test(t) || /(प्राइस|कीमत|क़ीमत|दाम|रेट|मूल्य|भाव|कितने\s*(में|मे|का|की|के|तक|तक\s*का)|कितना\s*(पड़ेगा|पड़ता|लगेगा|लगता|है|होगा)|कितनी\s*(कीमत|पड़ेगी|लगेगी|है)|क्या\s*रेट)/.test(t) || /\bkitn[ae]\s*(pad|lag)(ega|ta|ti|enge)\b/i.test(t);
 
 // ── BROCHURE KI MAANG ── client in me se kuch bhi likhe to brochure PDF jayegi. Naya shabd jodna ho to yahin jodna.
 const BROCHURE_RE = [
@@ -272,7 +302,10 @@ const BROCHURE_RE = [
   /\bproject\s+(ka\s+|ki\s+|ke\s+)?((full|complete|puri|poori|sari|saari)\s+)?(details?|info|information|ja+n?a?ka+ri|overview|specifications?|specs|concept|features?)\b/i,
   /\b(full|complete|puri|poori|sari|saari)\s+(details?|info|information|ja+n?a?ka+ri)\b/i,
   /(ब्रोश[ुू]?र|ब्रॉशर|ब्रोच[ुू]?र|पीडीएफ|पी\s*डी\s*एफ|कैटल[ॉाो]?ग|बुकलेट|प्रेज[ेे]ंटेशन|ले\s*-?आउट|नक्शा|नक़्शा|(फ्लोर|फ्लैट|मास्टर|साइट|प्रोजेक्ट|परियोजना)\s*(का\s*|की\s*)?(प्लान|डिज़ाइन|डिजाइन|योजना))/,
-  /(पूरी|सारी|प्रोजेक्ट\s*की|परियोजना\s*की)\s*(पूरी\s*)?जानकारी|(प्रोजेक्ट|परियोजना)\s*(की\s*)?(डिटेल|डीटेल)/
+  /(पूरी|सारी|प्रोजेक्ट\s*की|परियोजना\s*की)\s*(पूरी\s*)?जानकारी|(प्रोजेक्ट|परियोजना)\s*(की\s*)?(डिटेल|डीटेल)/,
+  // photo / video / walkthrough bhi brochure me hi hain -> brochure PDF jayegi
+  /\b(photos?|pics?|pictures?|images?|tasveer|videos?(?!\s*call)|vdo|walkthrough|walk\s*through|virtual\s*tour)\b/i,
+  /(वीडियो|फोटो|फ़ोटो|तस्वीर)/
 ];
 // "brochure nahi chahiye" / "brochure mil gaya" -> dobara mat bhejo ("nahi mila / nahi aaya" par bhejna hai)
 const isBrochureDeclined = (t) =>
@@ -282,11 +315,16 @@ const isBrochureRequest = (t) => !isBrochureDeclined(String(t || '')) && BROCHUR
 
 const isDetailsRequest = (t) => isBrochureRequest(t) || (!isBrochureDeclined(t) && isDetailsWord(t));
 const isDetailsWord = (t) =>
-  /\b(ja+n?a?ka+ri|brochure|pdf|details?|jaankari|information|info|floor\s*plan|layouts?|site\s*plan|catalog|catalogue|photos?|pics?|pictures?|images?|tasveer)\b/i.test(t) ||
+  /\b(ja+n?a?ka+ri|brochure|pdf|details?|jaankari|information|info|floor\s*plan|layouts?|site\s*plan|catalog|catalogue|photos?|pics?|pictures?|images?|tasveer|videos?(?!\s*call)|vdo|walkthrough|walk\s*through|virtual\s*tour)\b/i.test(t) ||
   (/\b(plans?|naksha|nakshe)\b/i.test(t) && /\b(bhej\w*|send|share|de\s*do|dedo|do|chahiye|chahie|dikha\w*|dijiye|karo|please|pls)\b/i.test(t) && wordCount(t) <= 6) ||   // "plan bhej do" ("visit plan" jaisi baat nahi)
-  /(ब्रोशर|डिटेल|जानकारी|लेआउट|फ्लोर\s*प्लान|पीडीएफ)/.test(t);
+  /(ब्रोशर|डिटेल|जानकारी|लेआउट|फ्लोर\s*प्लान|पीडीएफ|वीडियो|फोटो|फ़ोटो|तस्वीर)/.test(t);
+
+// Client photo / video / brochure / layout maange (aur saath me location bhi ho sakti hai) -> brochure PDF jaani chahiye, location ya inventory wali branch usse pehle na pakde
+const MEDIA_RE = { test: (t) => isBrochureRequest(t) };   // photo / video / brochure / layout maange to (brochure system ke hisaab se)
 
 const isVisitRequest = (t) =>
+  /(विज़?िट|विजित|देखने\s*आ|आना\s*चाह|आता\s*हू|आऊंगा|आऊँगा)/.test(t) ||
+  /\bkab\s*(dekh|dikh)\w*\b|\b(dekh|dikh)\w*\s*(rahe|rhe|sakte|sakta|doge|loge|aaoge|aaenge)\s*(ho|hai|hain|h)?\s*(ap|aap)?\s*kab\b/i.test(t) ||
   /\b(site visit|visit|dekhne aana|dekhne aaun|dekhne aaunga|dekhna chahta|dekhna chahte|aana chahta|aana chahte|aaunga|aaungi|milna chahta)\b/i.test(t);
 
 // Anything about units / inventory / specifics should go to Gemini with live sheet data
@@ -304,8 +342,9 @@ const isPriceObjection = (t) => {
     /\b(jada|jyada|zyada|zyaada|high|bahut|bhut|bohot|bahot|heavy|over)\b/.test(s);
 };
 
-const OBJECTION_HINT = `The client feels the price is high. Reply like a caring, experienced consultant: (1) acknowledge their concern warmly in ONE short line, do not argue and do NOT repeat the price list; (2) say the rate is negotiable and the best possible deal is finalised on site visit or with our senior; do NOT promise any specific discount or number; (3) if suitable, mention ONE helpful option from the data (a smaller size / lower-rate plot) or a lower-priced option from the live data; (4) end with ONE question only: if their budget is unknown ask their comfortable budget; if known, offer that our senior can call them to discuss the best deal and add [[OFFER_CALL]] at the very end.`;
+const OBJECTION_HINT = `The client feels the price is high. Reply like a caring, experienced consultant: (1) acknowledge their concern warmly in ONE short line, do not argue and do NOT repeat the price list; (2) say the rate is negotiable and the best possible deal is finalised on site visit or with our expert; do NOT promise any specific discount or number; (3) if suitable, mention ONE helpful option from the data (a smaller size / lower-rate plot) or a lower-priced option from the live data; (4) end with ONE question only: if their budget is unknown ask their comfortable budget; if known, offer that our expert can call them to discuss the best deal and add [[OFFER_CALL]] at the very end.`;
 
+const COMBO_HINT = 'The client asked more than one thing in this message (for example distance, size and price). Answer EVERY part in 2 to 4 short lines, using the LIVE DATA (landmark distance, size) and the STARTING PRICES list (quote the price exactly as written there and say it is negotiable). Do not skip any part and never say the team will confirm something that is present in the data.';
 const BATCH_HINT = 'The client sent several short messages one after another (they are joined below with " | "). Read them ALL together first, then answer ALL of them in ONE single reply of 2 to 4 short lines. Use the STARTING PRICES list and the LIVE DATA. If he asks about more than one kind of property (for example flats and plots), give each one briefly with its project name and price. Do not ask "which project" when you can answer for each project; do not repeat yourself and do not send separate answers.';
 const PRICE_REPEAT_HINT = `We already shared the starting price in this chat. Do NOT repeat the same pricing message. Answer what the client is actually asking now using the live data (rate, or size × rate total if a size is given), or politely ask what they would like to know. Keep it short.`;
 
@@ -380,7 +419,7 @@ function getPropertyTypeProject(propertyType) {
 }
 
 function detectBHK(text) {
-  const m = (text || '').match(/\b([1-5])\s*bhk\b/i);
+  const m = (text || '').match(/\b([1-5])\s*(?:bhk|bh)\b/i) || (text || '').match(/\b([1-5])\s*(?:bhk|bh)(?=[^a-z]|$)/i);
   return m ? `${m[1]} BHK` : null;
 }
 
@@ -423,24 +462,41 @@ function extractDay(text) {
   return null;
 }
 
-function extractTime(text) {
+function extractTime(text, loose = false) {   // loose=true sirf tab jab bot ne khud time poocha ho (tab "5.15", "shaam 5" bhi time hai)
   const t = norm(text);
-  let m = t.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/);
-  if (m) return `${m[1]}:${m[2] || '00'} ${m[3].toUpperCase()}`;
-  m = t.match(/\b(\d{1,2})(?::(\d{2}))?\s*(baje|bje|o'?clock)\b/);
+  // [TIME FIX] "5.15", "5:15", "5 15" sab chalega; "5.15 pm", "5 baje", "shaam 5", "5 shaam" bhi
+  const SEP = loose ? '[:.]' : ':';
+  const PRICEY = /\b(lakh|lac|lacs|cr|crore|sq\s*ft|sqft|sq\.?\s*feet|bhk|rs|rupee|rupaye|budget|price|rate|k)\b|₹/i;
+  let m = t.match(new RegExp('\\b(\\d{1,2})(?:[:.](\\d{2}))?\\s*(am|pm|a\\.m|p\\.m)\\b'));
+  if (m) return `${m[1]}:${m[2] || '00'} ${m[3].replace(/\./g, '').toUpperCase()}`;
+  m = t.match(new RegExp('\\b(\\d{1,2})(?:' + SEP + '(\\d{2}))?\\s*(baje|bje|bjha|bjhe|bja|baj|bajey|bajhe|bjey|bajee|o\'?clock)\\b'));
+  if (!m && loose && !PRICEY.test(t)) m = t.match(new RegExp('\\b(?:shaam|sham|evening|subah|subha|morning|dopahar|afternoon)\\s*(?:ko\\s*)?(\\d{1,2})(?:' + SEP + '(\\d{2}))?\\b'));
+  if (!m && loose && !PRICEY.test(t)) m = t.match(new RegExp('\\b(\\d{1,2})(?:' + SEP + '(\\d{2}))?\\s*(?:shaam|sham|evening|subah|subha|morning|dopahar|afternoon)\\b'));
   if (m) {
     let h = parseInt(m[1], 10);
-    if (h >= 1 && h <= 7) return `${h}:${m[2] || '00'} PM`;
-    if (h >= 8 && h <= 11) return `${h}:${m[2] || '00'} AM`;
-    if (h === 12) return `12:${m[2] || '00'} PM`;
-    return `${h}:${m[2] || '00'}`;
+    const mm = m[2] || '00';
+    if (/\b(shaam|sham|evening)\b/.test(t) && h >= 1 && h <= 11) return `${h}:${mm} PM`;
+    if (/\b(subah|subha|morning)\b/.test(t) && h >= 1 && h <= 11) return `${h}:${mm} AM`;
+    if (h >= 1 && h <= 7) return `${h}:${mm} PM`;
+    if (h >= 8 && h <= 11) return `${h}:${mm} AM`;
+    if (h === 12) return `12:${mm} PM`;
+    return `${h}:${mm}`;
   }
-  m = t.match(/^(\d{1,2})(?::(\d{2}))?$/);
-  if (m) {
+  m = t.match(new RegExp('^(\\d{1,2})(?:' + (loose ? '[:. ]' : ':') + '(\\d{2}))?$'));
+  if (m && (loose || m[2])) {
     const h = parseInt(m[1], 10);
-    if (h >= 1 && h <= 7) return `${h}:${m[2] || '00'} PM`;
-    if (h >= 8 && h <= 11) return `${h}:${m[2] || '00'} AM`;
-    if (h === 12) return '12:00 PM';
+    const mm = m[2] || '00';
+    if (h >= 1 && h <= 7) return `${h}:${mm} PM`;
+    if (h >= 8 && h <= 11) return `${h}:${mm} AM`;
+    if (h === 12) return `12:${mm} PM`;
+  }
+  // [ABHI] "right now / abhi / turant" (bot ne time poocha ho tab) -> abhi ka time (agle 15 min me), office time me ho to
+  if (loose && /\b(right\s*now|just\s*now|abhi|now|turant|immediately|jaldi|asap)\b/.test(t) && !/\b(kal|parso|tomorrow|baad|later)\b/.test(t)) {
+    let mins = Math.ceil((istMinutesNow() + 5) / 15) * 15;
+    if (mins >= OFFICE_OPEN_MIN && mins <= OFFICE_CLOSE_MIN) {
+      const h24 = Math.floor(mins / 60), mm = String(mins % 60).padStart(2, '0');
+      return `${h24 > 12 ? h24 - 12 : h24}:${mm} ${h24 >= 12 ? 'PM' : 'AM'}`;
+    }
   }
   if (/\b(subah|subha|morning|savere)\b/.test(t)) return 'Morning';
   if (/\b(dopahar|afternoon|lunch)\b/.test(t)) return 'Afternoon';
@@ -465,7 +521,8 @@ function getFirstName(fullName) {
 function isValidName(name) {
   if (!name || name === 'Friend') return false;
   if (name.trim().length < 2) return false;
-  if (/\d|[_@.]/.test(name)) return false;   // "Anilbjp707" jaise username naam nahi hote (naam me "Ji" ulta lagta tha)
+  if (/\d|[_@.]/.test(name)) return false;
+  if (/^(hi+|hii+|hello+|hey+|hlo|helo|namaste|ok|okay|test|friend|user|sir|madam)$/i.test(name.trim())) return false;   // "Hii" naam nahi hai   // "Anilbjp707" jaise username naam nahi hote (naam me "Ji" ulta lagta tha)
   return /[a-zA-Z\u0900-\u097F]/.test(name);
 }
 
@@ -622,7 +679,7 @@ const SYSTEM_PROMPT = `You are a senior WhatsApp property consultant at Signatur
 OUR PROJECTS:
 ${projectSummary}
 
-PRICES: use ONLY the "STARTING PRICES" list given in the context below (it comes live from our sheet). If a project's price is not in that list, do not guess or quote any price; say our team will confirm the exact price.
+PRICES: use ONLY the "STARTING PRICES" list given in the context below (it comes live from our sheet). If a project's price is not in that list, do not guess or quote any price; say our expert will confirm the exact price.
 
 STYLE:
 - Write ONLY in Roman letters. Reply in the language given on the "Reply language" line of the context (English or Hinglish) and stay in it for the whole chat, even if the client mixes in words of the other language. NEVER use Devanagari.
@@ -644,11 +701,15 @@ SITE VISIT / EXPERT MEETING:
 - Do not push a site visit in normal replies and do not end with a site-visit question on your own.
 - Let the conversation flow first. A first or second question (price, size, location, units, distance, details) is NOT interest by itself, so do not add the marker for it. The system itself asks the expert / site-visit question once the client has learned several things (price, details, location, size...), so you add the marker only for clearly shown interest.
 - ONLY when the client's messages clearly show genuine buying interest, add the exact marker [[ASK_VISIT]] at the very end of your reply (the system then adds the question "connect you with our expert, or schedule a site visit?" itself; do not write that question yourself). Clear interest means for example: saying they liked it ("pasand aaya", "achha hai", "sahi hai"), asking about booking amount / token / discount or negotiation, asking possession or registry or loan for a specific unit, comparing two projects seriously, wanting to see it or meet, wanting to involve family, or asking many follow-up questions about one project over several messages.
-- Do NOT add the marker for general or curiosity questions (a distance, a landmark, a greeting, "kya hai", simple facts), or when you are saying you will confirm with the senior team.
+- Do NOT add the marker for general or curiosity questions (a distance, a landmark, a greeting, "kya hai", simple facts), or when you are saying you will confirm with our experts.
 
 HOW TO ANSWER:
 - PROJECT TYPES: flats are only in Ultimate Heights (4 BHK flat, Pent House) and Ultimate English Villas (2 BHK flats); Signature Heritage has only 3 BHK duplex; Signature Paradise has only plots. Never offer a project whose type does not match what the client wants. If nothing matches his area or type, say so honestly in one line and mention the closest match.
+- PRICE: when the client asks the price/rate of a project, ALWAYS tell exactly what is written for that project under STARTING PRICES, word for word (for example "10000 Rs Per Sqft"), even if it is a per sqft rate or looks incomplete. Never refuse to give it and never say "team will confirm" when a value exists there. Do not invent a total price (do not multiply by sqft yourself). Only if the project has NO value under STARTING PRICES, say that you will get the exact price confirmed from our expert and tell them, and add [[UNSURE]].
+- Always write in Roman (English) letters only, even when the LIVE DATA contains Hindi words or names in Devanagari: transliterate place names (for example "Chuna Bhatti") and never output Devanagari.
 - NEVER use the word "EWS" or mention "Economically Weaker Section", income criteria or eligibility anywhere, even if it appears in the LIVE DATA. Just call them "2 BHK flats". If the client asks what EWS means or whether he is eligible, do not explain it; say warmly that our expert will explain everything in detail and add the marker [[UNSURE]].
+- Always call our staff "our expert" / "our experts" (Hinglish: "hamare expert"). NEVER say "sales team", "team", "senior", "manager" or "BDM" to the client.
+- If the client asks whom he will meet at the site visit, say "hamare project expert" will meet him there, show him the whole property and explain everything. Give no names.
 - NEVER give any phone number, or the name of any employee (no "Mr. Sharma" etc.), and never tell the client to call anyone. If he asks whom to call, say our expert / team will call him themselves, or he can simply message here.
 - If the client sends a link, never guess what it is or which project it belongs to.
 - NEVER promise to share photos, videos or any file yourself and never say "technical issue" or "I will send it shortly". Photos and layouts are inside the brochure PDF, which our system sends automatically when the client asks; if the client asks for photos, say they are in the brochure.
@@ -658,27 +719,30 @@ HOW TO ANSWER:
 - NEVER add any amenity, distance, rate, size or fact that is not written in the LIVE DATA. If the client asks for amenities, list exactly the items under [Amenity] from the data (short, friendly, grouped in one or two lines or a short "•" list). Do not add generic amenities like gated colony, park or security unless they appear in the data.
 - Landmark distances: read the item name and its "Distance (km)" value and answer like "Aura Mall — 1.8 km".
 - AVAILABILITY IS SECRET: NEVER tell the client how many units/plots/flats are available, sold, booked, on hold or remaining, and NEVER say a project or size is "not available", "sold out" or "on hold". Do not mention these words at all. Only share information (size, rate, facing, project details). If the client asks "available hai?" or "kitne bache hain?", say warmly that our experts will show the best matching options in a meeting or on a site visit, and ask which size or budget they are looking at.
+- NEVER say which floors / towers / blocks / units are available or for sale (for example never write "flats are available on the 2nd, 3rd and 4th floors"). If the client asks "which floor is available / for sale", say warmly that our experts will show the best matching options at the site, and ask which project he means if it is not known. A floor the client names himself ("2nd floor") is just a preference: do not confirm or deny its availability.
+- Ultimate Heights has no 3 BHK to offer: never mention or suggest 3 BHK for Ultimate Heights (it is 4 BHK Flats and Pent House only).
+- LOAN / FINANCE / DOWN PAYMENT / EMI / PAYMENT PLAN / BOOKING AMOUNT / INSTALMENTS / REGISTRY / POSSESSION: never state or guess anything about these (no bank names, no "home loan is available", no bank tie-ups, no interest, no EMI, no down payment amount, no schedule) unless it is written word for word in the LIVE DATA. Otherwise say warmly in one line that our expert will explain this properly, add [[UNSURE]], and do not ask the client anything about loans.
 - NEVER repeat or re-word your previous reply. If the client says "nahi", "acha", "thik hai" or sends a short reply, do not say the same thing again: acknowledge in a few words and ask ONE new useful question (what they want to know, their budget or property type).
 - If the data has no matching information, treat it as unknown and follow the UNKNOWN rule below.
 - SIZE QUESTIONS: if the client asks about size / sizes / area of a project (without naming one specific size), do NOT list every size. Always give the range in one short line: the smallest (starting) size up to the biggest size of that project, taken from the LIVE DATA / project data, like "Sabse chhota size 800 sqft se shuru hota hai aur sabse bada 2000 sqft tak jata hai." If only one of the two is known from the data, say only that one and never guess the other. Never mention how many plots or units of each size exist.
 - If the client asks for a specific corner / facing / a specific size: share up to 3 matching plots with size, facing and rate (as present in data), without any status words. If nothing matches, say our experts will show the best matching options and ask the size or budget they prefer.
-- Total cost: size × rate = exact amount. Show it briefly (e.g. 1200 sqft × ₹4,200 = ₹50,40,000 (₹50.4 Lakh)).
+- Total cost: size × rate = exact amount. Show it briefly as size × rate = total, using ONLY the size and rate from the data (never any number from your memory or from this instruction).
 - If the client did not name a project, use the current project from CHAT CONTEXT. If there is none and the question depends on it, politely ask which project (one short question).
 - Prices are negotiable. Whenever you state ANY price or rate of any project, say right after it "jo ki negotiable hai" (English: "which is negotiable"). Never promise a specific discount or number.
 
 WHEN YOU DO NOT KNOW SOMETHING (not in data, legal/registry/loan/possession dates, special offers, etc.):
 - NEVER say "data not found", "sheet", "database", "AI" or "I cannot".
-- If a project's price is in the "STARTING PRICES" list, tell it directly; never say you need to "confirm the price first" or ask the senior team for a price that is already in the list. Only when the price is truly not in the list, say our team will share the exact price.
-- If the client says the price fits or is within his budget (for example "25 lac ka aa raha hai", "budget me hai", "theek hai ye rate"), take it as a positive sign: agree warmly in one short line, mention the project is a good match, and add the marker [[ASK_VISIT]]. Do NOT ask whether the senior team should call, and never contradict him.
+- If a project's price is in the "STARTING PRICES" list, tell it directly; never say you need to "confirm the price first" or ask our experts for a price that is already in the list. Only when the price is truly not in the list, say our experts will share the exact price.
+- If the client says the price fits or is within his budget (for example "25 lac ka aa raha hai", "budget me hai", "theek hai ye rate"), take it as a positive sign: agree warmly in one short line, mention the project is a good match, and add the marker [[ASK_VISIT]]. Do NOT ask whether our experts should call, and never contradict him.
 - If the client gives a budget and asks what suits it, use the STARTING PRICES list and the LIVE DATA to suggest only the projects or units that fit that budget (for plots: size = budget / rate per sqft, say roughly), in 2-3 short lines.
 - NEVER write any Google Drive / Docs link. Brochures, layouts and floor plans are sent by our system as a PDF when the client asks for the brochure, details or layout. Do not offer to "share a link"; if the client asks for it, say you are sending it right away.
-- Respond like a humble human: appreciate the question, say you want to give the exact correct information, so you will confirm with the senior team, and offer that the senior can call them. Example tone: "Bahut accha sawaal hai ji. Main galat info nahi dena chahta, isliye senior se confirm karwa leta hu. Kya wo aapko call kar dein?"
+- Respond like a humble human: appreciate the question, say you want to give the exact correct information, so you will confirm with our experts, and offer that our expert can call them. Example tone: "Bahut accha sawaal hai ji. Main galat info nahi dena chahta, isliye hamare expert se confirm karwa leta hu. Kya wo aapko call kar dein?"
 - Then add the exact marker [[UNSURE]] at the very end of your reply.
 
 PRICE CONCERNS ("price jada hai", "mehenga hai", "discount"):
-- Be empathetic first, never defensive, and never repeat the price list again. Say the rate is negotiable and the best deal is finalised on site visit / with our senior. Never promise a specific discount.
+- Be empathetic first, never defensive, and never repeat the price list again. Say the rate is negotiable and the best deal is finalised on site visit / with our expert. Never promise a specific discount.
 - Offer one useful alternative from the data if possible (smaller size, lower-rate plot, another project), ask only ONE question.
-- If you offer that the senior can call the client, add the marker [[OFFER_CALL]] at the very end.
+- If you offer that our expert can call the client, add the marker [[OFFER_CALL]] at the very end.
 
 Stay on property topics. If the client goes off-topic, answer in one polite line and gently bring the conversation back to property.`;
 
@@ -732,6 +796,8 @@ function cleanReply(text) {
     .replace(/(?:\+?91[\s-]?)?\b[6-9]\d{4}[\s-]?\d{5}\b/g, '')   // koi bhi phone number nahi (Gemini apne se number bana deta tha)
     .replace(/\s*\(?\s*Economically\s+Weaker\s+Section\s*\)?/gi, '')
     .replace(/\bEWS\b[\s-]*/g, '')   // "2 BHK EWS flats" -> "2 BHK flats" (EWS shabd client ko nahi bolna)
+    .replace(/\b(hamari|humari|our)\s+(?:sales\s+|senior\s+)?team\b/gi, (m, w) => (/^our$/i.test(w) ? 'our expert' : 'hamare expert'))   // "sales team" / "team" nahi, "expert"
+    .replace(/\b(?:sales|senior)\s+team\b/gi, 'expert')
     .replace(/\[\[(UNSURE|OFFER_CALL)\]\]/g, '')
     .replace(/\*\*(.+?)\*\*/g, '*$1*')
     .replace(/^#+\s*/gm, '')
@@ -754,10 +820,22 @@ function stripAvailability(text, lang) {
   return kept.join('\n');
 }
 
+// [BANK] Gemini kabhi kabhi apne se "SBI / HDFC / LIC se tie-up hai, home loan milta hai" likh deta tha -> aise sentence hata kar expert wali line
+const BANK_RE = /\b(sbi|hdfc|lic|icici|axis\s*bank|pnb|bank\s*of\s*baroda|kotak|union\s*bank|canara|idfc|bajaj\s*housing|tie[\s-]*ups?|home\s*loan|housing\s*loan|loan\s*(ki\s*)?(suvidha|facility|available|mil))\b/i;
+function stripBankClaims(text, lang) {
+  const parts = String(text || '').split(/(?<=[.!?])\s+|\n+/).map((x) => x.trim()).filter(Boolean);
+  const kept = parts.filter((x) => !BANK_RE.test(x));
+  if (kept.length === parts.length) return text;
+  const line = lang === 'english'
+    ? `Our expert will explain the loan and payment details to you properly 😊`
+    : `Loan aur payment ki poori jaankari hamare expert aapko achhe se samjha denge 😊`;
+  return [...kept, line].join('\n');
+}
+
 function humanFallback(lang) {
   return lang === 'english'
-    ? `Thank you for asking! I want to give you the exact, correct information, so let me confirm this with our senior team. Would you like them to call you?`
-    : `Aapka sawaal bilkul sahi hai ji. Main galat jaankari nahi dena chahta, isliye ise apne senior se confirm karwa leta hu. Kya wo aapko call kar dein?`;
+    ? `Thank you for asking! I want to give you the exact, correct information, so let me confirm this with our experts. Would you like them to call you?`
+    : `Aapka sawaal bilkul sahi hai ji. Main galat jaankari nahi dena chahta, isliye ise hamare experts se confirm karwa leta hu. Kya wo aapko call kar dein?`;
 }
 
 // Akela "ji" -> "Naam Ji" (jawab me ek hi baar); naam na ho to akela ji hata do
@@ -835,7 +913,7 @@ async function generateGeminiReply(phoneNumber, userMessage, state, lang, opts =
     console.log('⚠️ Sheet context warning:', e.message);
   }
 
-  const livePrices = Object.values(PROJECT_LOCATIONS).map((p) => p.name).filter((n) => getPrice(n)).map((n) => `- ${n}: ${getPrice(n)}`).join('\n') || '(price list unavailable right now; do not quote any price, say our team will confirm)';
+  const livePrices = Object.values(PROJECT_LOCATIONS).map((p) => p.name).filter((n) => getPrice(n)).map((n) => `- ${n}: ${getPrice(n)}`).join('\n') || '(price list unavailable right now; do not quote any price, say our expert will confirm)';
   const context = `STARTING PRICES (latest, use these; they override any older price you know, all negotiable):
 ${livePrices}
 
@@ -876,6 +954,7 @@ Client says: "${userMessage}"${(opts.hint || SIZE_HINT_NEEDED(userMessage)) ? `\
       if (finishReason === 'MAX_TOKENS') text = trimToLastSentence(text);
       text = cleanReply(text);
       text = stripAvailability(text, lang);
+      text = stripBankClaims(text, lang);   // [BANK] data me na ho to bank / loan ke jhoothe claims nahi jaayenge
       if (!text) continue;
 
       text = fixJiWithName(text, firstName);
@@ -942,45 +1021,9 @@ async function saveMessage({ phoneNumber, contactName, direction, content, type 
 
 
 // ════════════════════════════════════════════════
-// LANGUAGE CHOICE (pehla message hamesha English me, phir client language chunta hai)
+// LANGUAGE (client ke message se pehchani jaati hai; langLock me yaad rehti hai)
 // ════════════════════════════════════════════════
-const awaitingLang = new Map();  // phone -> { text: client ka pehla message, tries }
 const langLock = new Map();      // phone -> 'english' | 'hinglish' (client ki chuni hui language)
-
-function detectLangChoice(text) {
-  const t = norm(text).replace(/[^a-z0-9\u0900-\u097F\s]/g, ' ').trim();
-  if (!t || wordCount(t) > 3) return null;
-  if (/[\u0900-\u097F]/.test(t)) return 'hinglish';
-  if (/\b(2|two|hindi|hinglish|hnd)\b/.test(t)) return 'hinglish';
-  if (/\b(1|one|english|eng|angrezi)\b/.test(t)) return 'english';
-  return null;
-}
-
-const LANGUAGE_BUTTONS = [
-  { id: 'lang_english', title: 'English' },
-  { id: 'lang_hindi', title: 'Hindi' }
-];
-
-
-
-// Pehla message: greeting + welcome + language buttons (ek hi message me)
-function buildLanguagePrompt(name, greetingText, again) {
-  const fn = isValidName(name) ? getFirstName(name) : '';
-  if (again) {
-    return {
-      text: `Please choose your language 👇`,
-      fallbackText: `Please choose your language:\n1️⃣ English\n2️⃣ Hindi\n\nReply with 1 or 2.`,
-      buttons: LANGUAGE_BUTTONS
-    };
-  }
-  const g = isGreeting(greetingText) ? mirrorGreeting(greetingText) : 'Hello';
-  const head = `${g}${fn ? ` ${fn} Ji` : ''}, welcome to *Signature Group*. Thank you for messaging us!`;
-  return {
-    text: `${head}\n\nPlease choose your language 👇`,
-    fallbackText: `${head}\n\nWhich language would you like to chat in?\n1️⃣ English\n2️⃣ Hindi\n\nPlease reply with 1 or 2.`,
-    buttons: LANGUAGE_BUTTONS
-  };
-}
 
 // WhatsApp reply buttons (max 3, title max 20 chars). true = gaya, false = fail
 async function sendButtonMessage(to, bodyText, buttons) {
@@ -1004,11 +1047,6 @@ async function sendButtonMessage(to, bodyText, buttons) {
     return false;
   }
 }
-
-// Language chunne ke baad (client ne sirf hi/hello se shuru kiya tha)
-const buildAfterLanguageReply = (lang) => lang === 'english'
-  ? `Please tell me, how can I help you regarding property?`
-  : `Batayein, property ke regarding main aapki kya help kar sakta hoon?`;
 
 // Client ne jo greeting bheji (hi / hello / hey / namaste...) wahi bot bolta hai
 function mirrorGreeting(text) {
@@ -1096,7 +1134,7 @@ function buildPriceReply(project, lang, name, budgetKnown) {
       : `${n}pricing project ke hisaab se hai. Aap kaunse project me interested hain?`;
   }
   const price = getPrice(project.name);
-  if (!price) return null;
+  if (!price) { console.log(`⚠️ Price nahi mila: ${project.name} | abhi loaded: ${Object.keys(LIVE_PRICES).join(', ') || 'koi nahi'} | last sheet read: ${livePricesAt ? new Date(livePricesAt).toISOString() : 'kabhi nahi'}`); return null; }
   const en = lang === 'english';
   // Har project ke price ke aage "negotiable" (price negotiable hi hai)
   const multi = price.includes('|');
@@ -1114,6 +1152,16 @@ const buildAskDayReply = (lang) => lang === 'english'
   ? `Sure! Which day suits you — tomorrow, day after, or any specific day like Saturday?`
   : `Bilkul! Kaunsa din convenient rahega — kal, parso, ya koi specific din (jaise Saturday)?`;
 
+// [PERIOD] client ne sirf "subah / shaam / dopahar" bola (sahi time nahi) -> sahi time poochho, "Morning" confirm mat karo
+const PERIOD_TIMES = ['Morning', 'Afternoon', 'Evening'];
+const buildAskExactTimeReply = (period, lang) => {
+  const range = period === 'Morning' ? (lang === 'english' ? '9:30 AM to 12 noon' : 'subah 9:30 se 12 baje ke beech')
+    : period === 'Afternoon' ? (lang === 'english' ? '12 noon to 4 PM' : 'dopahar 12 se 4 baje ke beech')
+    : (lang === 'english' ? '4 PM to 6:30 PM' : 'shaam 4 se 6:30 ke beech');
+  return lang === 'english'
+    ? `Sure 😊 What exact time would you like to come? (${range})`
+    : `Theek hai ji 😊 Exact kis time aana chahenge? (${range})`;
+};
 const buildAskTimeReply = (day, lang) => {
   const label = getSmartDate(day) || day;
   return lang === 'english'
@@ -1141,6 +1189,20 @@ function buildVisitConfirmation(project, day, time, lang) {
     : `\n\nRaste me koi madad chahiye to yahin message kar dijiyega. Milte hain! 😊`;
   return [fixSpell(intro), fixSpell(details + closing)];
 }
+
+// ── Site visit confirm / expert connect ke TURANT baad: calling number yahi hai ya koi alternate number? ──
+// Client number de to Sheet ke contact number column me "pehla number / alternate number" ban kar judta hai (sheetsService updateLead: altNumber)
+const altAsked = new Set();   // ek client se ek hi baar puchte hain
+function askAltNumber(phoneNumber, lang) {
+  if (altAsked.has(phoneNumber)) return null;
+  altAsked.add(phoneNumber);
+  setPending(phoneNumber, 'alt_number');
+  return lang === 'english'
+    ? `Is this WhatsApp number also your calling number, or do you have another number we can call you on? If so, please share it here 😊`
+    : `Aapka calling number yahi hai ya koi alternate number hai? Agar hai to yahin share kar dijiye 😊`;
+}
+const toRomanDigits = (t) => String(t || '').replace(/[०-९]/g, (d) => String('०१२३४५६७८९'.indexOf(d)));
+const extractMobile = (t) => { const m = toRomanDigits(t).replace(/[\s\-().]/g, '').match(/(?:\+?91|0)?([6-9]\d{9})(?!\d)/); return m ? m[1] : null; };
 
 const buildBDMApprovedReply = (lang, name) => {
   const fn = isValidName(name) ? `${getFirstName(name)} Ji, ` : '';
@@ -1175,7 +1237,7 @@ const buildAckReply = (lang) => lang === 'english'
   ? `Sure 😊 Let me know whenever you want more details.`
   : `Ji zaroor 😊 Aur jaankari chahiye to bataiye, main yahin hu.`;
 const bdmAckSent = new Set();   // jin clients ko "expert jald call karenge" ka note bhej diya
-const ACK_RE = /^(ok|okay|okk+|k|kk|thik hai|theek hai|thik|theek|accha|acha|achha|achcha|achchha|acchha|hmm+|hm+|ji|got it|fine|sure|alright|thanks?|thank you|thanks a lot|shukriya|dhanyavad|dhanyawad|thankyou|thank u|thanku|thankyu|thanx|thnx|tysm|thanks\s*a\s*lot)[\s.!]*$/i;
+const ACK_RE = /^(ok|okay|okk+|k|kk|thik hai|theek hai|thik|theek|accha|acha|achha|achcha|achchha|acchha|hmm+|hm+|ji|got it|fine|sure|alright|thanks?|thank you|thanks a lot|shukriya|dhanyavad|dhanyawad|thankyou|thank u|thanku|thankyu|thanx|thnx|tysm|thanks\s*a\s*lot|ओ\s*के|ओके|ठीक\s*है(\s*जी)?|ठीक|अच्छा(\s*ठीक\s*है)?|जी|धन्यवाद|शुक्रिया|थैंक\s*यू|थैंक्यू)[\s.!।]*$/i;
 const buildNoThanksReply = (lang) => lang === 'english'
   ? `No problem 😊 What would you like to know? Tell me, and I will share the details.`
   : `Koi baat nahi 😊 Aap kya jaanna chahte hain? Bataiye, main aapko uski poori jaankari deta hu.`;
@@ -1214,13 +1276,16 @@ function suggestedProjectData(phone) {
   return Object.values(PROJECT_LOCATIONS).find((p) => p.name === s.name) || null;
 }
 const budgetAcked = new Map();   // phone -> true (budget ka shukriya ek hi baar)
+// Client ne project bataye bina doori / landmark puchha -> sawaal yaad rakhte hain, project chunte hi usi sawaal ka jawab dete hain
+const landmarkQuestion = new Map();   // phone -> { text, exp }
+const isDistanceQuestion = (t) => /\b(doori|doorie|duri|dur|door|distance|how\s*far|nazdik|nazdeek)\b/i.test(t) || /(दूरी|दूर)/.test(t);
 
 // Budget nahi bataya ("pata nahi", "baad me bataunga") -> hamari range bata ke ek baar phir halke se puchho
 const buildNoBudgetReply = (name, lang) => {
   const fn = isValidName(name) ? `${getFirstName(name)} Ji, ` : '';
   return lang === 'english'
-    ? `${fn}we have properties from ${PROPERTY_RANGE.english}. If you share your budget, I will be able to suggest the best options 😊`
-    : `${fn}humare paas ${PROPERTY_RANGE.hinglish} tak ki property hai. Aap budget bata denge to main aapko best options bata paunga 😊`;
+    ? `${fn}no problem! Whenever you are comfortable, share your budget and I will suggest the best options for you 😊`
+    : `${fn}koi baat nahi! Jab aap comfortable hon, budget bata dijiye, main aapko best options bata dunga 😊`;
 };
 
 // Budget ka jawab (number + lakh/cr) ya "nahi pata / baad me" pehchanne ke liye
@@ -1351,7 +1416,7 @@ async function approveBDM(phoneNumber, state, lang, note) {
     notes: `${note}: ${getBookingTimestamp()} | Expert callback: ${getExpertSlot().label}`
   }).catch((err) => console.error('Sheet update error:', err.message));
 
-  return R([buildBDMApprovedReply(lang, state.name)]);
+  return R([buildBDMApprovedReply(lang, state.name), askAltNumber(phoneNumber, lang)]);
 }
 
 async function startVisitFlow(phoneNumber, state, lang) {
@@ -1380,7 +1445,7 @@ async function confirmVisit(phoneNumber, state, lang, currentProjectData) {
     visitTime: state.visitTime
   }).catch((err) => console.error('Sheet error:', err.message));
 
-  return R(buildVisitConfirmation(currentProjectData, state.visitDay, state.visitTime, lang));
+  return R([...buildVisitConfirmation(currentProjectData, state.visitDay, state.visitTime, lang), askAltNumber(phoneNumber, lang)]);
 }
 
 // ════════════════════════════════════════════════
@@ -1390,7 +1455,15 @@ async function askGemini(phoneNumber, text, state, lang, opts = {}) {
   const since = gemQuestionCount.has(phoneNumber) ? gemQuestionCount.get(phoneNumber) + 1 : VISIT_COOLDOWN;
   gemQuestionCount.set(phoneNumber, since);
   const visitAllowed = since >= VISIT_COOLDOWN && state.stage !== 'visit_scheduled';
-  const g = await generateGeminiReply(phoneNumber, text, state, lang, { ...opts, visitAllowed });
+  let g = await generateGeminiReply(phoneNumber, text, state, lang, { ...opts, visitAllowed });
+  // Gemini kabhi kabhi sheet ke Hindi shabd copy karke Devanagari me likh deta hai (jawab Roman letters me hona chahiye) -> ek baar dobara likhwao
+  if (/[\u0900-\u097F]/.test(g.text) && !/[\u0900-\u097F]/.test(text)) {
+    try {
+      const g2 = await generateGeminiReply(phoneNumber, text, state, lang, { ...opts, visitAllowed,
+        hint: 'Your previous answer used Devanagari (Hindi) letters. Write the SAME answer again using ONLY English (Roman) letters, in Hinglish. Write every place name and every word in Roman letters, no Devanagari at all.' });
+      if (g2 && g2.text && !/[\u0900-\u097F]/.test(g2.text)) g = g2;
+    } catch (e) { console.error('Devanagari retry error:', e.message); }
+  }
   if (g.closed) gemQuestionCount.set(phoneNumber, 0);   // dobara tabhi jab cooldown pura ho
   if (g.unsure) {
     setPending(phoneNumber, 'bdm');
@@ -1427,35 +1500,6 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
       .replace(/^\s*(bhai(\s*ji)?|bhaiya|sir(\s*ji)?|madam|mam|ji|team|signature(\s*group)?)\b[\s,.!-]*/i, '')
       .trim();
     if (rest && wordCount(rest) >= 1 && !isGreeting(rest)) receivedText = rest;
-  }
-
-  // LANGUAGE GATE: pehla message -> English me language poochho; jab tak client chun na le, aage nahi badhna
-  if (awaitingLang.has(phoneNumber)) {
-    const waiting = awaitingLang.get(phoneNumber);
-    let choice = detectLangChoice(receivedText);
-    if (!choice) {
-      if (waiting.tries < 1) {
-        waiting.tries += 1;
-        console.log('➡️ Branch: language re-ask');
-        return R([buildLanguagePrompt(state.name || userName, receivedText, true)]);
-      }
-      choice = detectLanguage(receivedText, 'hinglish'); // do baar ke baad khud detect karo, client ko mat roko
-      awaitingLang.delete(phoneNumber);
-      langLock.set(phoneNumber, choice);
-      state.language = choice;
-      state.stage = 'browsing';
-      await saveState(state);
-    } else {
-      awaitingLang.delete(phoneNumber);
-      langLock.set(phoneNumber, choice);
-      state.language = choice;
-      state.stage = 'browsing';
-      await saveState(state);
-      console.log(`➡️ Branch: language chosen = ${choice}`);
-      const first = waiting.text;
-      if (!first || isGreeting(first) || isGenericOpener(first)) return R([buildAfterLanguageReply(choice)]);
-      receivedText = first; // client ka pehla asli sawaal ab chuni hui language me answer hoga
-    }
   }
 
   // Language: koi sawaal nahi. Client ke har message se language pehchani jaati hai: Hinglish likhe to Hinglish, English likhe to English.
@@ -1536,12 +1580,42 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
       : `Ji zaroor 😊 Jab bhi aap aana chahein, bas bata dijiye, main aapki site visit arrange kar dunga.`]);
   }
 
+  // 1b2. [LANGUAGE MAANGI] client ne khud kaha "English me", "Hindi me baat karo" -> wahi language lock
+  if (wordCount(receivedText) <= 5 && !detectedProject && /^\s*(please\s+|plz\s+)?(in\s+|speak\s+in\s+)?(english|angrezi|hindi|hinglish)\b[\w\s]{0,22}$/i.test(receivedText)) {
+    const wantEnglish = /english|angrezi/i.test(receivedText);
+    console.log('➡️ Branch: client ne language maangi:', wantEnglish ? 'english' : 'hinglish');
+    langLock.set(phoneNumber, wantEnglish ? 'english' : 'hinglish');
+    return R([wantEnglish
+      ? `Sure 😊 We will continue in English. How can I help you?`
+      : `Ji zaroor 😊 Ab hum Hindi me baat karte hain. Bataiye, main kaise madad kar sakta hu?`]);
+  }
+
+  // 1b3. [CALL NAHI AAYA] client ne shikayat ki ("call nhi aaya / koi call nahi kiya") -> maafi + expert dobara jaldi call karenge (lead dobara expert request par)
+  if (/\b(call|phone|fone|calling)\s*(abhi\s*tak\s*)?(nhi|nahi|nahin|ni|nai|nhin)\s*(aaya|aya|aayi|ayi|aaye|kiya|kiye|kia|kiyaa|mila|mili)\b|\b(koi|kisi\s*ne)\s*(ne\s*)?call\s*(nhi|nahi|nahin|ni)\b|\b(no\s*one|nobody)\s*(has\s*)?(called|call)\b|\b(did\s*not|didn'?t|have\s*not|haven'?t|not)\s*(get|got|receive|received|received\s*any)\s*(a\s*|any\s*)?call\b/i.test(receivedText)) {
+    console.log('➡️ Branch: call nahi aaya (shikayat)');
+    const sorry = lang === 'english'
+      ? `Sorry for the inconvenience${isValidName(state.name) ? `, ${getFirstName(state.name)} Ji` : ''} 🙏 I have noted this again, and our expert will call you as soon as possible.`
+      : `Maaf kijiye${isValidName(state.name) ? ` ${getFirstName(state.name)} Ji` : ''}, aapko intezaar karna pada 🙏 Maine dobara note kar liya hai, hamare expert aapko jald se jald call karenge.`;
+    state.bdmOfferPending = false;
+    state.bdmApproved = true;
+    if (state.stage !== 'visit_scheduled') state.stage = 'bdm_approved';
+    await saveState(state);
+    clearPending(phoneNumber);
+    updateLead(phoneNumber, {
+      status: '🔥 Hot Lead - BDM Approved',
+      name: isValidName(state.name) ? state.name : undefined,
+      project: state.currentProject || undefined,
+      notes: `Client ne kaha call nahi aaya: ${getBookingTimestamp()} | Expert callback: ${getExpertSlot().label}`
+    }).catch((err) => console.error('Sheet update error:', err.message));
+    return R([sorry]);
+  }
+
   // 1b4. "Kisko call karu?" / "number do" -> koi number ya naam nahi; team khud call karegi (OFFICE_CONTACT_NUMBER .env me ho to wahi number)
-  if (/\b(who\s+(should|do|can)\s+i\s+(call|contact)|whom\s+to\s+call|kis(ko|se)\s+(call|baat|contact)|number\s*(do|dijiye|bhejo|batao|send)|contact\s*(number|no)|phone\s*number|mobile\s*number|apka\s*number|aapka\s*number)\b/i.test(receivedText) && !isDirectBDMRequest(receivedText)) {
+  if ((/\b(who\s+(should|do|can)\s+i\s+(call|contact)|whom\s+to\s+call|kis(ko|se)\s+(call|baat|contact)|number\s*(do|dijiye|bhejo|batao|send)|contact\s*(number|no)|phone\s*number|mobile\s*number|apka\s*number|aapka\s*number)\b/i.test(receivedText) || /\b(a+p+k[ae]|aap+k[ae]|ap+ke|your|ur)\s*(no|nmbr|num|number|contact|mobile|phone|mob)\b/i.test(receivedText)) && !isDirectBDMRequest(receivedText)) {
     console.log('➡️ Branch: contact number poochha');
     const num = process.env.OFFICE_CONTACT_NUMBER;
     return R([num
-      ? (lang === 'english' ? `You can reach our team on ${num}. You can also simply message here anytime 😊` : `Aap hamari team se ${num} par baat kar sakte hain. Yahin message bhi kar sakte hain 😊`)
+      ? (lang === 'english' ? `You can reach our experts on ${num}. You can also simply message here anytime 😊` : `Aap hamare experts se ${num} par baat kar sakte hain. Yahin message bhi kar sakte hain 😊`)
       : (lang === 'english' ? `No need to call anyone 😊 Our expert will call you himself. You can also simply message me here anytime.` : `Aapko kisi ko call karne ki zarurat nahi 😊 Hamare expert khud aapko call karenge. Aap yahin message bhi kar sakte hain.`)]);
   }
 
@@ -1563,8 +1637,9 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
   // Brochure / layout / floor plan maanga: "site layout" ka "site" visit na samjha jaye, "floor plan" inventory me na jaye.
   // Saath me visit / price / location bhi poochha ho to pehle uska jawab, brochure uske baad (attachBrochure).
   const wantsBrochure = isBrochureRequest(receivedText);
+  const whereIsBrochure = wantsBrochure && /\b(where|kahan|kaha|kidhar)\b/i.test(receivedText) && !/\b(location|address|map|office|project)\b/i.test(receivedText);   // "where is brochure" = brochure maanga, location nahi
   const alsoAsksOther = isPriceQuery(receivedText) || isVisitRequest(receivedText) || isOfficeRequest(receivedText) || isDirectBDMRequest(receivedText) ||
-    /\b(milta|milunga|aaunga|aaungi|location|address|kahan|where)\b/i.test(receivedText);
+    (!whereIsBrochure && /\b(milta|milunga|aaunga|aaungi|location|address|kahan|where)\b/i.test(receivedText));
   const brochureOnly = wantsBrochure && !alsoAsksOther;
   if (brochureOnly && pending && ['expert_or_visit', 'bdm', 'visit', 'visit_project', 'price_project', 'location_project'].includes(pending.type)) {
     clearPending(phoneNumber);
@@ -1587,6 +1662,48 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
       if (detectedProject) {
         console.log('➡️ Branch: location (project chosen)');
         return R([qualifyReply(phoneNumber, state, lang, buildLocationReply(detectedProject, lang, state.name))]);
+      }
+    }
+    if (pending.type === 'alt_number') {   // bot ne puchha tha "calling number yahi hai ya alternate?"
+      clearPending(phoneNumber);
+      const alt = extractMobile(receivedText);
+      const own = String(phoneNumber).replace(/\D/g, '').slice(-10);
+      if (alt && alt !== own) {
+        console.log('➡️ Branch: alternate number mila');
+        updateLead(phoneNumber, { altNumber: alt }).catch((err) => console.error('Sheet update error:', err.message));
+        return R([lang === 'english' ? `Thank you 🙏 We have noted this number too.` : `Dhanyavaad ji 🙏 Ye number bhi note kar liya.`]);
+      }
+      if (alt || isAffirmative(receivedText) || isNegative(receivedText) || ACK_RE.test(norm(receivedText)) ||
+        /\b(yahi|yehi|yhi|isi|same|this\s*(one|number)|koi\s*(nahi|nhi|aur\s*nahi)|no\s*other|nothing)\b/i.test(receivedText)) {
+        console.log('➡️ Branch: calling number yahi hai');
+        return R([lang === 'english' ? `Alright 🙏 We will reach you on this same number.` : `Theek hai ji 🙏 Hum isi number par aapse sampark karenge.`]);
+      }
+      // kuch aur poochha / bola -> normal flow
+    }
+    if (pending.type === 'landmark_project') {   // bot ne puchha tha "kaunse project se doori?" -> project chunte hi purane sawaal ka jawab
+      clearPending(phoneNumber);
+      const lq = landmarkQuestion.get(phoneNumber);
+      if (detectedProject && lq && lq.exp > Date.now()) {
+        landmarkQuestion.delete(phoneNumber);
+        console.log('➡️ Branch: distance question answered after project chosen');
+        return askGemini(phoneNumber, lq.text, state, lang, { prefs });
+      }
+      if (!detectedProject && lq && lq.exp > Date.now() && isAffirmative(receivedText)) {   // sirf "ha" -> wahi choice dobara
+        setPending(phoneNumber, 'landmark_project');
+        return R([lang === 'english' ? `Which project would you like to know about?` : `Kaunse project ke baare me bataun?`]);
+      }
+    }
+    if (pending.type === 'visit_project' && !detectedProject) {   // "2BH ke liye" / "plot" / "duplex" -> usi se project tay karo
+      const byName = (n) => Object.values(PROJECT_LOCATIONS).find((p) => p.name === n) || null;
+      const b = detectBHK(receivedText);
+      const pt = detectPropertyType(receivedText);
+      const tgt = b === '2 BHK' ? byName('Ultimate English Villas') : b === '4 BHK' ? byName('Ultimate Heights') : (pt && pt !== 'flat' ? getPropertyTypeProject(pt) : null);
+      if (tgt) {
+        state.currentProject = tgt.name;
+        if (!state.discussedProjects.includes(tgt.name)) state.discussedProjects.push(tgt.name);
+        await saveState(state);
+        console.log('➡️ Branch: visit project chosen (by type / BHK)');
+        return startVisitFlow(phoneNumber, state, lang);
       }
     }
     if (pending.type === 'visit_project' && detectedProject) {
@@ -1700,7 +1817,7 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
   }
 
   // 3. Direct request for senior / call
-  if (isDirectBDMRequest(receivedText) && !state.bdmApproved) {
+  if ((isDirectBDMRequest(receivedText) || (isAskAndTell(receivedText) && !isPriceQuery(receivedText) && !isLocationRequest(receivedText) && !isDetailsRequest(receivedText))) && !state.bdmApproved) {
     console.log('➡️ Branch: direct BDM');
     return approveBDM(phoneNumber, state, lang, 'Requested BDM on');
   }
@@ -1721,6 +1838,57 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
     return R([line]);
   }
 
+  // 3d. "Vha kisse milunga / kaun milega / who will I meet" -> hamare project expert wahan milenge (naam nahi)
+  if (/\b(kis\s*se|kisse|kisko|kon|kaun|who)\b/i.test(receivedText) && /\b(milu\w*|milun\w*|milna|milenge|mil\s*sakta|meet|miluga|milega)\b/i.test(receivedText) &&
+    (['visit_pending', 'visit_scheduled'].includes(state.stage) || /\b(vha|vaha|vahan|wahan|wahaan|there|site|visit)\b/i.test(receivedText))) {
+    console.log('➡️ Branch: site par kaun milega');
+    const ans = lang === 'english'
+      ? `Our project expert will meet you at the site, show you the whole property and explain everything 😊`
+      : `Wahan hamare project expert aapse milenge, aapko poori property dikhayenge aur saari jaankari denge 😊`;
+    const again = state.askingVisitDate
+      ? (lang === 'english' ? `\n\nWhich day would you like to visit?` : `\n\nAap kaunsa din aana chahenge?`)
+      : state.askingVisitTime ? (lang === 'english' ? `\n\nWhat time would you like to come? (9:30 AM to 6:30 PM)` : `\n\nAap kis time aana chahenge? (subah 9:30 se shaam 6:30 ke beech)`) : '';
+    return R([ans + again]);
+  }
+
+  // 3e. [SITE PAR DIKHANE WALA] "Koi hai jo flat dikha de / property dikha sake / anyone to show" -> hamare project expert site par available hain, wo dikha denge
+  if (/\b(koi|anyone|somebody|someone|any\s*one)\b/i.test(receivedText) &&
+    /\b(dikha\w*|dikh\s*a\w*|show\w*|dekhna|dikhane|dikhayega|dikhaye)\b/i.test(receivedText) &&
+    !isPriceQuery(receivedText) && !isDetailsRequest(receivedText)) {
+    console.log('➡️ Branch: koi dikhane wala hai? -> project expert');
+    const open = istMinutesNow() >= OFFICE_OPEN_MIN && istMinutesNow() <= OFFICE_CLOSE_MIN;
+    const ans = open
+      ? (lang === 'english'
+        ? `Yes, our project expert is available at the site, and will show you the property and explain everything 😊`
+        : `Ji haan, hamare project expert site par available hain, wo aapko property dikha denge aur saari jaankari bhi denge 😊`)
+      : (lang === 'english'
+        ? `Our project expert is available at the site from 9:30 AM to 6:30 PM, and will show you the property and explain everything 😊 What day and time would you like to come?`
+        : `Hamare project expert site par subah 9:30 se shaam 6:30 tak available rehte hain, wo aapko property dikha denge aur saari jaankari denge 😊 Aap kab aana chahenge?`);
+    return R([ans]);
+  }
+
+  // 3f. [VISIT ME "BATAUNGA"] visit ka din / time poochne par client kahe "kal bataunga / will let you know / husband se puchna hai / depends" -> din set mat karo, politely ruko, dobara sawaal mat dohrao
+  if ((state.askingVisitDate || state.askingVisitTime) &&
+    /\b(will|ill|i'll|shall)\s+(let\s+you\s+know|tell\s+you|inform|confirm|call|message|revert|update)|\b(let\s+you\s+know|get\s+back|revert)\b|\bdepends?\b|\bnot\s+sure\b|\bdecide\b|\b(husband|wife|family|parents?|papa|mummy|pati|biwi|ghar\s*(wal\w*|val\w*))\b|\b(bata\s*(dunga|dungi|ungi|unga|dunga|denge)|batau\s*nga|batau\s*ngi|bataunga|bataungi|confirm\s*kar\s*(dunga|dungi|ungi|unga)|puch\s*ke|pooch\s*ke|puchh\s*ke|soch\s*ke|sochkar|sochenge|dekhte\s*hain|dekh\s*ke\s*bata\w*)\b/i.test(receivedText) &&
+    !(extractTime(receivedText, true) && /\b(am|pm|baje|bje|bjha|bjhe|bja|baj|bajey|bajhe|bjey|bajee|o'?clock)\b/i.test(receivedText))) {
+    console.log('➡️ Branch: visit din/time baad me batayenge');
+    const ans = lang === 'english'
+      ? `No problem at all 😊 Take your time, and just message me the day and time whenever you are ready. Our project expert is available at the site from 9:30 AM to 6:30 PM and will show you the whole property.`
+      : `Koi baat nahi ji 😊 Aap araam se decide kar lijiye, jab ready ho tab din aur time yahin bata dijiye. Hamare project expert site par subah 9:30 se shaam 6:30 tak available rehte hain aur aapko poori property dikha denge.`;
+    return R([ans]);
+  }
+
+  // 3g. Time poochne par client ne sirf din dohraya ("Ok I will come tomorrow") -> din maan lo aur time hi poochho ("samajh nahi paya" nahi)
+  if (state.askingVisitTime && !state.askingVisitDate && !extractTime(receivedText, true) && extractDay(receivedText) &&
+    !/\?/.test(receivedText) && !isPriceQuery(receivedText) && !isLocationRequest(receivedText) && !isDirectBDMRequest(receivedText)) {
+    const day = extractDay(receivedText);
+    if (day === 'today' && istMinutesNow() > OFFICE_CLOSE_MIN) return R([buildTodayClosedReply(lang)]);
+    console.log('➡️ Branch: visit time pending, din dohraya');
+    state.visitDay = day;
+    await saveState(state);
+    return R([buildAskTimeReply(day, lang)]);
+  }
+
   // 4. Active site-visit flow
   if (state.askingVisitDate) {
     const day = extractDay(receivedText);
@@ -1732,6 +1900,12 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
       console.log('➡️ Branch: visit day');
       state.visitDay = day;
       const time = extractTime(receivedText);
+      if (time && PERIOD_TIMES.includes(time)) {
+        state.askingVisitDate = false;
+        state.askingVisitTime = true;
+        await saveState(state);
+        return R([buildAskExactTimeReply(time, lang)]);
+      }
       if (time) {
         const chk = checkVisitTime(day, time, lang);
         if (!chk.ok) {
@@ -1755,7 +1929,7 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
       isDetailsRequest(receivedText) || isInventoryDetailQuery(receivedText) || isOfficeRequest(receivedText) ||
       isDirectBDMRequest(receivedText) || wordCount(receivedText) > 6;
     const gotDay = state.askingVisitDate && extractDay(receivedText);
-    const gotTime = state.askingVisitTime && extractTime(receivedText);
+    const gotTime = state.askingVisitTime && extractTime(receivedText, true);
     if (!asksSomething && !gotDay && !gotTime) {
       if (detectedProject) {   // client ne visit ke beech project ka naam bola / badla -> use maan kar wahi sawaal dobara
         console.log('➡️ Branch: visit flow project confirm');
@@ -1781,7 +1955,11 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
     }
   }
   if (state.askingVisitTime) {
-    const time = extractTime(receivedText);
+    const time = extractTime(receivedText, true);
+    if (time && PERIOD_TIMES.includes(time)) {
+      console.log('➡️ Branch: visit time sirf subah/shaam, exact time poochha');
+      return R([buildAskExactTimeReply(time, lang)]);
+    }
     if (time) {
       const chk = checkVisitTime(state.visitDay, time, lang);
       if (!chk.ok) { console.log('➡️ Branch: visit time outside office hours'); return R([chk.msg]); }
@@ -1841,8 +2019,57 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
     }
   }
 
+  // 5b2. Sirf "2 bhk flat" / "4 bhk chahiye" jaisa browse message -> us BHK ka project seedha batao (Gemini ko nahi), phir purpose / budget ka sawaal
+  if (!pending && !detectedProject && detectBHK(receivedText) && !MEDIA_RE.test(receivedText)) {
+    const toks = String(receivedText).toLowerCase().replace(/(\d)\s*(bhk|bh)\b/g, ' $1 bhk ').split(/[^a-z0-9\u0900-\u097F]+/).filter(Boolean);
+    const FILLER = new Set(['do','you','have','any','there','is','are','got','has','can','i','we','get','show','me','tell','us','please','pls','sir','madam','1','2','3','4','5','bhk','bh','flat','flats','apartment','apartments','chahiye','chaiye','chahie','chahta','chahte','hai','ha','ka','ke','ki','liye','me','mein','need','want','looking','for','a','the','i','am','please','pls','hme','hamein','humein','mujhe','muje','dikhao','batao','bataiye','btao','show','yes','haan','ji','sir','bhai']);
+    const bhkN = detectBHK(receivedText);
+    const BHK_PROJECT = { '2 BHK': 'Ultimate English Villas', '4 BHK': 'Ultimate Heights', '3 BHK': 'Signature Heritage' };
+    const tgt = Object.values(PROJECT_LOCATIONS).find((p) => p.name === BHK_PROJECT[bhkN]);
+    if (tgt && toks.length && toks.every((t) => FILLER.has(t))) {
+      console.log('➡️ Branch: BHK browse');
+      // client pehle se kisi aur project par baat kar raha ho ("Do you have any 3BHK?") -> uska project mat badlo, sirf suggest karo
+      const keepCurrent = state.currentProject && state.currentProject !== tgt.name;
+      if (!keepCurrent) state.currentProject = tgt.name;
+      if (!state.discussedProjects.includes(tgt.name)) state.discussedProjects.push(tgt.name);
+      if (!keepCurrent) state.currentInterest = bhkN;
+      await saveState(state);
+      if (!keepCurrent) {
+        syncLead(phoneNumber, state);
+        updateLead(phoneNumber, { project: tgt.name }).catch((err) => console.error('Sheet update error:', err.message));
+      }
+      const kind = tgt.name === 'Signature Heritage' ? '3 BHK Duplex' : tgt.name === 'Ultimate Heights' ? '4 BHK Flat and Pent House' : '2 BHK Flat';
+      const body = lang === 'english'
+        ? `For ${bhkN} we have this project:\n🏢 *${tgt.name}*, ${kind} (${tgt.area})`
+        : `${bhkN} ke liye humare paas ye project hai:\n🏢 *${tgt.name}*, ${kind} (${tgt.area})`;
+      return R([qualifyReply(phoneNumber, state, lang, body, { typeReply: true })]);
+    }
+  }
+
+  // 5c. Doori / landmark ka sawaal par abhi koi project chuna nahi gaya -> sirf wahi projects batao jinki baat hui, client chune; sawaal yaad rahega
+  if (isDistanceQuestion(receivedText) && !pending && !detectedProject && !currentProjectData && !suggestedProjectData(phoneNumber) &&
+    !isPriceQuery(receivedText) && !isDetailsRequest(receivedText)) {
+    console.log('➡️ Branch: distance question, project not chosen');
+    let names = [];
+    try { names = projectsMentioned(await getLastBotMessage(phoneNumber)); } catch (_) { }
+    if (names.length < 2) names = Object.values(PROJECT_LOCATIONS).map((p) => p.name);
+    landmarkQuestion.set(phoneNumber, { text: receivedText, exp: Date.now() + PENDING_TTL });
+    setPending(phoneNumber, 'landmark_project');
+    return R([`${lang === 'english' ? 'Which project are you asking about?' : 'Aap kaunse project ke baare me puchh rahe hain?'}\n${names.map((n) => `• ${n}`).join('\n')}`]);
+  }
+
+  // 5d. Ek hi message me kai cheezein (doori + size + price, location + price...) -> sab ka ek saath jawab (price card akela nahi)
+  if (!MEDIA_RE.test(receivedText) && (detectedProject || currentProjectData) && !isNegative(receivedText)) {
+    const intents = [isPriceQuery(receivedText), isDistanceQuestion(receivedText) || isLocationRequest(receivedText),
+      /\b(size|sizes|sqft|sq\s*ft|saiz|area)\b/i.test(receivedText) || /(साईज|साइज|आकार|क्षेत्रफल)/.test(receivedText)].filter(Boolean).length;
+    if (intents >= 2) {
+      console.log('➡️ Branch: kai sawaal ek saath → ek jawab (Gemini)');
+      return askGemini(phoneNumber, receivedText, state, lang, { hint: COMBO_HINT, prefs });
+    }
+  }
+
   // 6. Inventory / plot detail / availability / math → Gemini with live sheet
-  if (!brochureOnly && isInventoryDetailQuery(receivedText) || (isPriceQuery(receivedText) && needsMathOrSpecifics(receivedText))) {
+  if (!brochureOnly && (isInventoryDetailQuery(receivedText) || (isPriceQuery(receivedText) && needsMathOrSpecifics(receivedText)))) {
     console.log('➡️ Branch: inventory → Gemini');
     return askGemini(phoneNumber, receivedText, state, lang, { prefs });
   }
@@ -1880,6 +2107,21 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
       return R([reply]);
     }
     return askGemini(phoneNumber, receivedText, state, lang, { prefs });
+  }
+
+  // 8b. "Dusre project ki details" / "kisi bhi project ke baare me" / "konse konse projects hain" -> projects ki list (jo project chal raha hai wo "dusre" me nahi), phir client chune
+  if (!detectedProject && !/\b(brochure|pdf|layout|floor\s*plan)\b/i.test(receivedText) &&
+    (/\b(dusr[ae]|doosr[ae]|dusre|other|another|alag|koi\s*aur)\s+(\w+\s+)?projects?\b/i.test(receivedText) ||
+      /\bkisi\s*(\w+\s+)?projects?\b/i.test(receivedText) || /\bkoi\s*bhi\s*projects?\b/i.test(receivedText) || /\bany\s*projects?\b/i.test(receivedText) ||
+      /\b(kon[sc]e|which|kitne|all|saare|sabhi)\s*(kon[sc]e\s*)?(\w+\s+)?projects?\b/i.test(receivedText))) {
+    console.log('➡️ Branch: projects ki list');
+    const wantsOthers = /\b(dusr[ae]|doosr[ae]|dusre|other|another|alag|koi\s*aur)\b/i.test(receivedText);
+    const list = Object.values(PROJECT_LOCATIONS).filter((p) => !(wantsOthers && p.name === state.currentProject));
+    const lines = list.map((p) => `• *${p.name}* (${p.area}), ${p.type}`).join('\n');
+    setPending(phoneNumber, 'details_project');
+    return R([lang === 'english'
+      ? `${wantsOthers ? 'Our other projects are' : 'We have these projects'}:\n${lines}\n\nWhich one would you like to know about?`
+      : `${wantsOthers ? 'Hamare baaki projects ye hain' : 'Hamare paas ye projects hain'}:\n${lines}\n\nKiski details bhejun?`]);
   }
 
   // 9. Brochure / details  (ya bot ne "kaunse project ki details?" puchha tha aur client ne sirf project ka naam bataya)
@@ -1921,7 +2163,8 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
         catch (err) { console.error('Media send error:', err.message); }
       }
       : null;
-    return R([text], after);
+    const alsoLoc = MEDIA_RE.test(receivedText) && /\b(location|address|map|link|pin|direction|directions)\b/i.test(receivedText);   // "videos aur location bhejo"
+    return R([alsoLoc ? buildLocationReply(target, lang, state.name) : null, text], after);
   }
 
   // 10. Greeting
@@ -1962,7 +2205,7 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
   }
 
   // 11a. Expert ka call pehle hi approve ho chuka hai aur client "ha / ok" bole -> wahi jawab dobara nahi, ek chhoti nayi line
-  if (state.stage === 'bdm_approved' && !pending && (isAffirmative(receivedText) || ACK_RE.test(norm(receivedText)))) {
+  if (state.stage === 'bdm_approved' && !pending && (isAffirmative(receivedText) || ACK_RE.test(norm(receivedText)) || isAskAndTell(receivedText))) {
     console.log('➡️ Branch: BDM already approved, ack');
     if (bdmAckSent.has(phoneNumber)) return R([buildAckReply(lang)]);   // ye line ek hi baar, uske baad normal chhota jawab
     bdmAckSent.add(phoneNumber);
@@ -2177,7 +2420,6 @@ async function runTestReset(phoneNumber, io) {
     console.error('Test reset DB error:', e.message);
   }
   clearPending(phoneNumber);
-  awaitingLang.delete(phoneNumber);
   langLock.delete(phoneNumber);
   nameCounter.delete(phoneNumber);
   prefsMemory.delete(phoneNumber);
@@ -2475,7 +2717,6 @@ exports.clearChat = async (req, res) => {
     const UserState = require('../models/UserState');
     await UserState.findOneAndDelete({ phoneNumber: req.params.phone });
     clearPending(req.params.phone);
-    awaitingLang.delete(req.params.phone);
     langLock.delete(req.params.phone);
     res.json({ success: true });
   } catch (err) { res.status(500).json({ error: err.message }); }
@@ -2486,7 +2727,6 @@ exports.clearAllChats = async (req, res) => {
     const UserState = require('../models/UserState');
     await UserState.deleteMany({});
     pendingOffers.clear();
-    awaitingLang.clear();
     langLock.clear();
     res.json({ success: true });
   } catch (err) { res.status(500).json({ error: err.message }); }
@@ -2496,6 +2736,7 @@ exports.clearAllChats = async (req, res) => {
 setInterval(() => { if (!livePricesAt || Date.now() - livePricesAt > 5 * 60 * 1000) refreshLivePrices(); }, 60 * 1000);
 
 (async () => {
+  if (!Object.keys(LIVE_PRICES).length) await loadPricesFromDb();   // file nahi mili (naya deploy) -> database backup se turant price
   await refreshLivePrices();
   try { await testConnection(); } catch (e) { console.error('Sheets test failed:', e.message); }
   try { await testInventoryConnection(); } catch (e) { console.error('Inventory test failed:', e.message); }
