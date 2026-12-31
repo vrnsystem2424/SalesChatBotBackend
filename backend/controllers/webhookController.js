@@ -95,7 +95,8 @@ const PROJECT_LOCATIONS = {
     name: 'Ultimate Heights',
     area: 'Bawadia Kalan, Bhopal',
     link: 'https://maps.app.goo.gl/ZxcP5z6tJLHgdFFdA',
-    type: 'Flats (4 BHK) and Pent House',
+    type: 'Flats (3 BHK, 4 BHK and Pent House) and Commercial Shops',
+    bhks: ['3 BHK', '4 BHK'],
     keywords: ['ultimate heights', 'ultimate hights', 'ultimate hieghts', 'ultimate height', 'ultimate hight', 'ultimate heigh', 'ultimate higts', 'ultimate higt', 'higts', 'higt', 'heigts', 'heigt', 'hieght', 'hieghts', 'heits', 'heights', 'height', 'hights', 'hight', 'bawadia', 'bawadiya', 'हाइट्स', 'हाइट', 'हाईट्स']
   },
   'signature heritage': {
@@ -103,21 +104,23 @@ const PROJECT_LOCATIONS = {
     area: 'Mahawadia, Kolar Road, Bhopal',
     link: 'https://maps.app.goo.gl/VGiiHpGyLvZgMae66',
     type: 'Duplex (3 BHK)',
-    keywords: ['signature heritage', 'heritage', 'heritege', 'herritage', 'mahawadia', 'mahawadiya', 'हेरिटेज', 'हेरीटेज']
+    bhks: ['3 BHK'],
+    keywords: ['signature heritage', 'signature heritag', 'signature hertage', 'signature heratage', 'heritage', 'heritag', 'heritege', 'heratage', 'hertage', 'herritage', 'heritaj', 'mahawadia', 'mahawadiya', 'हेरिटेज', 'हेरीटेज']
   },
   'signature paradise': {
     name: 'Signature Paradise',
     area: 'Satgarhi, Kolar Road, Bhopal',
     link: 'https://maps.app.goo.gl/zhNs8LUJ8VNPDxgK8',
-    type: 'Plots',
-    keywords: ['signature paradise', 'paradise', 'pardise', 'paradice', 'pardice', 'paradis', 'pardeise', 'peradise', 'satgarhi', 'satgadhi', 'satgarh', 'पैराडाइज', 'पैराडाइस', 'पैरेडाइज', 'पैराडाईज']
+    type: 'Plots (Residential and Commercial)',
+    keywords: ['signature paradise', 'signature paradaise', 'signature pradise', 'paradise', 'paradaise', 'pradise', 'paradize', 'pardise', 'paradice', 'pardice', 'paradis', 'pardeise', 'peradise', 'satgarhi', 'satgadhi', 'satgarh', 'पैराडाइज', 'पैराडाइस', 'पैरेडाइज', 'पैराडाईज']
   },
   'ultimate english villas': {
     name: 'Ultimate English Villas',
     area: 'Borda, Kolar Road, Bhopal',
     link: 'https://maps.app.goo.gl/8zFQoDz1Jeaf2yX47',
-    type: '2 BHK Flats',
-    keywords: ['ultimate english', 'english villas', 'english villa', 'villas', 'villa', 'borda', 'विलास', 'विला', 'इंग्लिश']
+    type: '2 BHK Flats and Plots',
+    bhks: ['2 BHK'],
+    keywords: ['ultimate english', 'ultimate engish', 'ultimate englsh', 'ultimate engilsh', 'ultimate inglish', 'ultimat english', 'ultimate villa', 'ultimate vila', 'ultimate villas', 'ultimate vilas', 'english villas', 'english villa', 'english vilas', 'english vila', 'english villaa', 'engish vil', 'inglish vil', 'englsh vil', 'engilsh vil', 'ingilsh vil', 'villas', 'villa', 'vilas', 'vila', 'villaa', 'villaas', 'borda', 'bordaa', 'विलास', 'विला', 'इंग्लिश']
   }
 };
 
@@ -164,6 +167,8 @@ async function loadPricesFromDb() {
 }
 let priceRetryTimer = null;
 const lettersOnly = (v) => String(v == null ? '' : v).toLowerCase().replace(/[^a-z]/g, '');
+let LIVE_NEARBY = {};   // project (lower) -> { name, hospital, school, mandir }
+let LIVE_LANDMARKS = [];   // [{ project, landmark, km }]  (sheet ke "Landmark Distance" rows)
 async function refreshLivePrices() {
   try {
     const { sheets } = require('../config/googleSheet');
@@ -180,6 +185,33 @@ async function refreshLivePrices() {
     const cValue = head.findIndex((h) => h.startsWith('value'));
     if (cName < 0 || cItem < 0 || cValue < 0) { console.log(`⚠️ Price sheet: columns nahi mile (header: ${JSON.stringify(rows[hRow].slice(0, 8))}), price nahi bataya jayega`); return; }
     const found = {};
+    // [LANDMARKS] isi sheet padhne me "Landmark Distance" wali rows bhi (project, landmark ka naam, km) -> "D Mart ke paas kaunsa project?" ka jawab sheet se
+    const cSection = head.findIndex((h) => h.startsWith('section'));
+    let cDist = head.findIndex((h) => h.includes('distance'));
+    if (cDist < 0) cDist = 6;
+    const lms = [];
+    for (const r of rows.slice(hRow + 1)) {
+      const nm = String(r[cName] || '').trim();
+      if (!nm || cSection < 0 || !lettersOnly(r[cSection]).includes('landmark')) continue;
+      const km = parseFloat(String(r[cDist] || '').replace(',', '.'));
+      const lmName = String(r[cItem] || '').trim();
+      if (lmName && Number.isFinite(km)) lms.push({ project: nm, landmark: lmName, km });
+    }
+    if (lms.length) LIVE_LANDMARKS = lms;
+    // [NEARBY] "Location FAB" ki "Hospital nearby" / "School / college nearby" rows aur "Amenity" me Temple/Mandir -> client ke "1 km me college hospital mandir" sawaal ke liye
+    const nb = {};
+    for (const r of rows.slice(hRow + 1)) {
+      const nm = String(r[cName] || '').trim();
+      if (!nm) continue;
+      const sec = cSection >= 0 ? lettersOnly(r[cSection]) : '';
+      const itm = lettersOnly(r[cItem]);
+      const val = String(r[cValue] || '').replace(/\s+/g, ' ').trim();
+      const o = (nb[nm.toLowerCase()] = nb[nm.toLowerCase()] || { name: nm });
+      if (sec.includes('locationfab') && itm.includes('hospital') && val && !/^blank$/i.test(val)) o.hospital = val;
+      else if (sec.includes('locationfab') && (itm.includes('school') || itm.includes('college')) && val && !/^blank$/i.test(val)) o.school = val;
+      else if (sec.includes('amenity') && /temple|mandir/i.test(String(r[cItem] || ''))) o.mandir = true;
+    }
+    if (Object.values(nb).some((o) => o.hospital || o.school || o.mandir)) LIVE_NEARBY = nb;
     for (const r of rows.slice(hRow + 1)) {
       const name = String(r[cName] || '').trim();
       if (!name || !lettersOnly(r[cItem]).includes('ratesquoted')) continue;
@@ -201,7 +233,70 @@ async function refreshLivePrices() {
     if (!priceRetryTimer) priceRetryTimer = setTimeout(() => { priceRetryTimer = null; refreshLivePrices(); }, 20 * 1000);   // 1 minute ka intezaar nahi, 20 second me dobara
   }
 }
-const getPrice = (name) => LIVE_PRICES[String(name || '').toLowerCase().trim()] || null;
+// [PRICE NAAM MATCH] sheet me project ka naam thoda alag likha ho ("English Villas", "Ultimate English Villa", "136 SH Signature Heritage") to bhi price mile
+// 1) poora naam same  2) sheet ka naam project ke naam ko (ya project ka naam sheet ke naam ko) shamil kare  3) project ka khaas shabd ("heights" / "heritage" / "paradise" / "englishvilla") sheet ke naam me ho
+const PRICE_KEY_WORD = { 'ultimate heights': 'heights', 'signature heritage': 'heritage', 'signature paradise': 'paradise', 'ultimate english villas': 'englishvilla' };
+const getPrice = (name) => {
+  const k = String(name || '').toLowerCase().trim();
+  if (LIVE_PRICES[k]) return LIVE_PRICES[k];
+  const a = lettersOnly(k);
+  if (!a) return null;
+  const word = PRICE_KEY_WORD[k];
+  for (const key of Object.keys(LIVE_PRICES)) {
+    const b = lettersOnly(key);
+    if (b.includes(a) || a.includes(b) || (word && b.includes(word))) return LIVE_PRICES[key];
+  }
+  return null;
+};
+// [LANDMARK KE PAAS] client ne landmark ka naam likha ("d mart", "aiims", "aura mall") -> sheet ke landmark rows me se milao
+const landmarkKey = (name) => lettersOnly(String(name || '').replace(/\(.*?\)/g, ''));
+function findLandmarkInText(text) {
+  const raw = String(text || '').toLowerCase();
+  const t = lettersOnly(raw);
+  const toks = raw.split(/[^a-z]+/).filter(Boolean);
+  const seen = new Set();
+  for (const lm of LIVE_LANDMARKS) {
+    const key = landmarkKey(lm.landmark);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const first = lettersOnly(String(lm.landmark).split(/[\s(]/)[0]);
+    if ((key.length >= 5 && t.includes(key)) || (first.length >= 4 && toks.includes(first))) return lm.landmark;
+  }
+  return null;
+}
+const projectNameMatches = (sheetName, p) => {
+  const a = lettersOnly(sheetName), b = lettersOnly(p.name), w = PRICE_KEY_WORD[String(p.name).toLowerCase()];
+  return a.includes(b) || b.includes(a) || (w && a.includes(w));
+};
+// [NEARBY] "Gurukulam School 700 mtr., Orion International School 1.9 km" -> [{ name, km }]
+function parseNearbyItems(text) {
+  const out = [];
+  const re = /([^;,\d][^;,]*?)\s*(?:distance\s*)?(\d+(?:\.\d+)?)\s*(km|kms|mtr|mtrs|meters?|metres?|m)\b\.?/gi;
+  let m;
+  while ((m = re.exec(String(text || '')))) {
+    const name = m[1].replace(/^[\s,;.-]+|[\s,;.-]+$/g, '').replace(/\s*distance\s*$/i, '').replace(/\s+/g, ' ');
+    const n = parseFloat(m[2]);
+    const km = /^k/i.test(m[3]) ? n : n / 1000;
+    if (name && /[a-z]/i.test(name)) out.push({ name, km });
+  }
+  return out;
+}
+const fmtKm = (km) => (km < 1 ? `${Math.round(km * 1000)} mtr` : `${+km.toFixed(1)} km`);
+function parseDistanceLimitKm(text) {
+  const t = String(text || '').toLowerCase();
+  let m = t.match(/(\d+(?:\.\d+)?)\s*(?:km|kms|kilometer|kilometre|kilo\s*meter|killo\s*meter|lo\s*meter|k\.m)\b/);
+  if (m) return parseFloat(m[1]);
+  m = t.match(/(\d+(?:\.\d+)?)\s*(?:m|mtr|mtrs|meter|meters|metre|metres)\b/);
+  if (m) return parseFloat(m[1]) / 1000;
+  return null;
+}
+let lastPriceMissRefresh = 0;   // price na mile to har 60 second me ek baar sheet dobara padh lo (restart / sheet error ke baad jaldi theek ho)
+async function refreshPricesIfMissing(projectName) {
+  if (!projectName || getPrice(projectName) || Date.now() - lastPriceMissRefresh < 60 * 1000) return;
+  lastPriceMissRefresh = Date.now();
+  console.log(`🔄 ${projectName} ka price loaded nahi tha, sheet dobara padh raha hu`);
+  await refreshLivePrices();
+}
 
 // Price / budget range code me nahi likha jaata: sirf Google Sheet se (price ke liye refreshLivePrices / STARTING PRICES).
 
@@ -266,7 +361,7 @@ const isGenericOpener = (t) => {
 const isDirectBDMRequest = (t) =>
   /\b(connect\s+me\s+(to|with)\s+(an?\s+|the\s+|your\s+)?(agent|expert|executive|representative|advisor|someone|person|human|senior|manager)|(talk|speak)\s+(to|with)\s+(an?\s+|the\s+|your\s+)?(agent|executive|representative|advisor|human))\b/i.test(t) ||
   /\b(experts?\s*(se|ko)|expert\s*connect|connect\s*(me|karo|kar\s*do|karwa\w*|kr\s*do)\s*(to\s*)?(expert|agent)?)\b/i.test(t) ||
-  /\b(bdm|sales team|senior se|manager se|owner se|call me|callback|call back|call karo|call kar do|call kijiye|phone karo|talk to (someone|senior|manager)|speak to (someone|senior|manager)|baat karni|baat karna|baat karwa|baat kara)\b/i.test(t) ||
+  /\b(bdm|sales team|senior se|manager se|owner se|call me|callback|call back|call karo|call kar do|call kijiye|call karwa\w*|call kra\w*|call krwa\w*|call kara\w*|call kr do|call krdo|call kr\s*dijiye|phone karo|phone kar do|talk to (someone|senior|manager)|speak to (someone|senior|manager)|baat karni|baat karna|baat karwa|baat kara)\b/i.test(t) ||
   /(एक्सपर्ट|एक्स्पर्ट|सीनियर\s*से|मैनेजर\s*से|बात\s*करनी|बात\s*करना|बात\s*करवा|कॉल\s*कर)/.test(t);
 
 // "aap puch ke batao / confirm karke batao" -> khali waada nahi, expert follow-up (BDM) maana jata hai
@@ -399,23 +494,47 @@ function detectProjectFromAnyText(text) {
   return best;
 }
 
+function devaToRoman(text) {
+  let t = String(text || '');
+  const digits = { '०': '0', '१': '1', '२': '2', '३': '3', '४': '4', '५': '5', '६': '6', '७': '7', '८': '8', '९': '9' };
+  t = t.replace(/[०-९]/g, (d) => digits[d]);
+  const words = [[/एक\s*(?=बी\s*एच\s*के|bhk)/g, '1 '], [/दो\s*(?=बी\s*एच\s*के|bhk)/g, '2 '], [/तीन\s*(?=बी\s*एच\s*के|bhk)/g, '3 '], [/चार\s*(?=बी\s*एच\s*के|bhk)/g, '4 '],
+    [/बी\s*एच\s*के|बीएचके|बी\.?\s*एच\.?\s*के\.?/g, ' BHK '], [/पेंट\s*हाउस|पेन्ट\s*हाउस|पेंटहाउस/g, ' pent house '],
+    [/फ्लैट(्स)?|फ़्लैट(्स)?|फ्लेट(्स)?|फ्लैट्स|अपार्टमेंट/g, ' flat '], [/प्लॉट्?स?|प्लाट/g, ' plot '], [/डुप्लेक्स|डुप्लैक्स/g, ' duplex '],
+    [/कमर्शियल|कमर्शिअल/g, ' commercial '], [/प्राइज़?|प्राईस|प्राइस/g, ' price '], [/शॉप्?स?|दुकान/g, ' shop '],
+    [/अल्टीमेट|अल्टिमेट/g, ' ultimate '], [/हेरिटेज|हैरिटेज|हेरीटेज/g, ' heritage '], [/सिग्नेचर|सिग्नेचर/g, ' signature '],
+    [/पैराडाइज़?|पैराडाइस|पेराडाइज|पैरडाइज/g, ' paradise '], [/इंग्लिश|इंग्लीश/g, ' english '], [/विलास|विल्लास|विलाज़?|विला|विल्ला/g, ' villas ']];
+  for (const [re, to] of words) t = t.replace(re, to);
+  // jo Hindi shabd ab bhi bache (me / chahiye / hai / ka ...) wo hata do, taaki "flat में" sirf "flat" ban jaye (Roman wale shabd waise hi rahenge)
+  if (/[a-z]/i.test(t)) t = t.replace(/(^|\s)(में|मे|चाहिए|चाहिये|चाहिए|है|हैं|ह|का|की|के|को|से|और|भी|क्या|कृपया|मुझे|आप|कितने|कितना)(?=\s|$)/g, ' ');
+  return t.replace(/\s+/g, ' ').trim();
+}
+
 function detectPropertyType(text) {
   const t = norm(text);
-  if (/\b(flat|flats|apartment|apartments)\b/.test(t)) return 'flat';
-  if (/\b(plot|plots|land|zameen|jameen)\b/.test(t)) return 'plot';
-  if (/\bduplex\b/.test(t)) return 'duplex';
-  if (/\b(villa|villas)\b/.test(t)) return 'villa';
-  return null;
+  // [EARLIEST WINS] "duplex preferred than flat" / "duplex chahiye flat nahi" -> jo type pehle bola wahi (pehle flat hamesha jeet jata tha)
+  const TYPE_RES = [['flat', /\b(flat|flats|flate|flates|flaat|flaats|flatt|flatts|apartment|apartments)\b/], ['commercial', /\b(shop|shops|commercial|showroom|office\s*space|dukaan|dukan)\b/],
+    ['plot', /\b(plot|plots|land|zameen|jameen)\b/], ['duplex', /\bduplex\b/], ['villa', /\b(villa|villas)\b/]];
+  let best = null, bestAt = Infinity;
+  for (const [type, re] of TYPE_RES) { const m = t.match(re); if (m && m.index < bestAt) { best = type; bestAt = m.index; } }
+  return best;
 }
 
 function getPropertyTypeProject(propertyType) {
   const map = {
     flat: PROJECT_LOCATIONS['ultimate heights'],
     plot: PROJECT_LOCATIONS['signature paradise'],
+    commercial: PROJECT_LOCATIONS['ultimate heights'],
     duplex: PROJECT_LOCATIONS['signature heritage'],
     villa: PROJECT_LOCATIONS['ultimate english villas']
   };
   return map[propertyType] || null;
+}
+
+function detectBHKs(text) {   // "2BHk /3bhk" -> ['2 BHK', '3 BHK']
+  const out = [];
+  for (const m of String(text || '').matchAll(/(?<![0-9])([1-5])\s*(?:bhk|bh)(?=[^a-z]|$)/gi)) { const b = `${m[1]} BHK`; if (!out.includes(b)) out.push(b); }
+  return out;
 }
 
 function detectBHK(text) {
@@ -720,7 +839,9 @@ HOW TO ANSWER:
 - Landmark distances: read the item name and its "Distance (km)" value and answer like "Aura Mall — 1.8 km".
 - AVAILABILITY IS SECRET: NEVER tell the client how many units/plots/flats are available, sold, booked, on hold or remaining, and NEVER say a project or size is "not available", "sold out" or "on hold". Do not mention these words at all. Only share information (size, rate, facing, project details). If the client asks "available hai?" or "kitne bache hain?", say warmly that our experts will show the best matching options in a meeting or on a site visit, and ask which size or budget they are looking at.
 - NEVER say which floors / towers / blocks / units are available or for sale (for example never write "flats are available on the 2nd, 3rd and 4th floors"). If the client asks "which floor is available / for sale", say warmly that our experts will show the best matching options at the site, and ask which project he means if it is not known. A floor the client names himself ("2nd floor") is just a preference: do not confirm or deny its availability.
-- Ultimate Heights has no 3 BHK to offer: never mention or suggest 3 BHK for Ultimate Heights (it is 4 BHK Flats and Pent House only).
+- CONSTRUCTION STATUS: only Signature Heritage is under construction, so for Heritage say it is under construction and people have not started living there yet. For every other project never say it is under construction, ready to move, completed, or that people are living there; say the expert will confirm the exact status or the client can see it on a site visit.
+- VILLAS: we do NOT sell villas. "Ultimate English Villas" is only the project NAME; it has 2 BHK flats and plots. If the client asks for a villa (price, availability, size), clearly say villa is not available, and tell him the flats (Ultimate Heights, Ultimate English Villas) and plots we have. Never describe a villa.
+- WHAT WE HAVE: when the client asks what we have in a project (or asks about 2 BHK / 3 BHK / 4 BHK / pent house / plot / shop / commercial / residential), tell him ALL the property types of that project from the PROJECT TYPES list and the LIVE DATA, and say clearly whether each is residential or commercial. Never leave out a type that is listed, and never mention a type that is not listed for that project. Do not say how many units are available or sold.
 - LOAN / FINANCE / DOWN PAYMENT / EMI / PAYMENT PLAN / BOOKING AMOUNT / INSTALMENTS / REGISTRY / POSSESSION: never state or guess anything about these (no bank names, no "home loan is available", no bank tie-ups, no interest, no EMI, no down payment amount, no schedule) unless it is written word for word in the LIVE DATA. Otherwise say warmly in one line that our expert will explain this properly, add [[UNSURE]], and do not ask the client anything about loans.
 - NEVER repeat or re-word your previous reply. If the client says "nahi", "acha", "thik hai" or sends a short reply, do not say the same thing again: acknowledge in a few words and ask ONE new useful question (what they want to know, their budget or property type).
 - If the data has no matching information, treat it as unknown and follow the UNKNOWN rule below.
@@ -913,8 +1034,10 @@ async function generateGeminiReply(phoneNumber, userMessage, state, lang, opts =
     console.log('⚠️ Sheet context warning:', e.message);
   }
 
+  await refreshPricesIfMissing(state.currentProject);
   const livePrices = Object.values(PROJECT_LOCATIONS).map((p) => p.name).filter((n) => getPrice(n)).map((n) => `- ${n}: ${getPrice(n)}`).join('\n') || '(price list unavailable right now; do not quote any price, say our expert will confirm)';
-  const context = `STARTING PRICES (latest, use these; they override any older price you know, all negotiable):
+  const projectTypes = Object.values(PROJECT_LOCATIONS).map((p) => `- ${p.name} (${p.area}): ${p.type}`).join('\n');
+  const context = `PROJECT TYPES (everything we offer in each project; Residential unless it says Commercial):\n${projectTypes}\n\nSTARTING PRICES (latest, use these; they override any older price you know, all negotiable):
 ${livePrices}
 
 LIVE DATA (inventory, rates, sizes, facing, availability):
@@ -1065,16 +1188,28 @@ function mirrorGreeting(text) {
   return 'Hello';
 }
 
-// OPENING PITCH: greeting (client wali) + naam + Ji, phir welcome
+// OPENING PITCH (Priya): greeting (client wali) + naam, Priya ka intro, company ke numbers, aur aakhir me ek sawaal "kya dekh rahe hain".
+// Sirf yahin badalna ho to is function ka text badlo (hello, ad ka message, sab yahin se jaate hain).
 function buildWelcomeMessage(name, lang, greetingText) {
   const fn = isValidName(name) ? getFirstName(name) : '';
   const g = mirrorGreeting(greetingText);
+  const hello = `${g}${fn ? ` ${fn} Ji` : ''} 👋`;
   if (lang === 'english') {
-    return `${g}${fn ? ` ${fn} Ji` : ''}, welcome to *Signature Group*. Thank you for messaging us! 🙏
-How can I help you regarding property?`;
+    return `${hello}
+I'm Priya, Property Advisor from Signature Group.
+
+We have been active in the real estate industry for the last 37 years, operating across 3 states and 10 cities. We have successfully delivered 7,487+ properties, covering a total area of 3.33 crore sq. ft on time. Our 37 years of experience help you make the right property decision with confidence.
+
+To assist you better, may I know what you are looking for?
+(e.g., Flats (2, 3 or 4 BHK), Duplex, Pent House, Plots, Commercial Shops, or something else?)`;
   }
-  return `${g}${fn ? ` ${fn} Ji` : ''}, *Signature Group* me aapka swagat hai. Humse sampark karne ke liye dhanyavaad! 🙏
-Property ke regarding main aapki kya help kar sakta hoon?`;
+  return `${hello}
+Main Priya hu, Signature Group se Property Advisor.
+
+Hum pichhle 37 saal se real estate me hain, 3 states aur 10 cities me. Humne 7,487+ properties time par deliver ki hain, jo kul 3.33 crore sq. ft me hain. Hamare 37 saal ke experience se aap property ka sahi faisla bharose ke saath le sakte hain.
+
+Aapki behtar madad ke liye bataiye, aap kya dekh rahe hain?
+(jaise Flat (2, 3 ya 4 BHK), Duplex, Pent House, Plot, Commercial Shop, ya kuch aur?)`;
 }
 // ════════════════════════════════════════════════
 // REPLY BUILDERS
@@ -1084,20 +1219,24 @@ function buildPropertyTypeReply(type, name, lang) {
   const n = nameStr(name);
   const m = {
     flat: {
-      english: `${n}for flats we have these projects:\n🏢 *Ultimate Heights*, 4 BHK Flat and Pent House\n🏢 *Ultimate English Villas*, 2 BHK Flat\n\nWhat budget would you be comfortable with?`,
-      hinglish: `${n}flat ke liye humare paas ye projects hain:\n🏢 *Ultimate Heights*, 4 BHK Flat aur Pent House\n🏢 *Ultimate English Villas*, 2 BHK Flat\n\nAapka comfortable budget kitna rahega?`
+      english: `${n}for flats we have these projects:\n🏢 *Ultimate Heights*, 3 BHK, 4 BHK Flat and Pent House\n🏢 *Ultimate English Villas*, 2 BHK Flat\n\nWhat budget would you be comfortable with?`,
+      hinglish: `${n}flat ke liye humare paas ye projects hain:\n🏢 *Ultimate Heights*, 3 BHK, 4 BHK Flat aur Pent House\n🏢 *Ultimate English Villas*, 2 BHK Flat\n\nAapka comfortable budget kitna rahega?`
     },
     plot: {
-      english: `${n}for plots we have this project:\n🌳 *Signature Paradise*, Plots\n\nWhat budget would you be comfortable with?`,
-      hinglish: `${n}plot ke liye humare paas ye project hai:\n🌳 *Signature Paradise*, Plots\n\nAapka comfortable budget kitna rahega?`
+      english: `${n}for plots we have these projects:\n🌳 *Signature Paradise*, Plots\n🌳 *Ultimate English Villas*, Plots\n\nWhat budget would you be comfortable with?`,
+      hinglish: `${n}plot ke liye humare paas ye projects hain:\n🌳 *Signature Paradise*, Plots\n🌳 *Ultimate English Villas*, Plots\n\nAapka comfortable budget kitna rahega?`
+    },
+    commercial: {
+      english: `${n}for commercial we have:\n🏬 *Ultimate Heights*, Commercial Shops\n🏬 *Signature Paradise*, Commercial Plots\n\nWhat budget would you be comfortable with?`,
+      hinglish: `${n}commercial ke liye humare paas ye hain:\n🏬 *Ultimate Heights*, Commercial Shops\n🏬 *Signature Paradise*, Commercial Plots\n\nAapka comfortable budget kitna rahega?`
     },
     duplex: {
       english: `${n}for duplex we have this project:\n🏘️ *Signature Heritage*, 3 BHK Duplex\n\nWhat budget would you be comfortable with?`,
       hinglish: `${n}duplex ke liye humare paas ye project hai:\n🏘️ *Signature Heritage*, 3 BHK Duplex\n\nAapka comfortable budget kitna rahega?`
     },
     villa: {
-      english: `${n}we have this project:\n🏢 *Ultimate English Villas*, 2 BHK Flat\n\nWhat budget would you be comfortable with?`,
-      hinglish: `${n}humare paas ye project hai:\n🏢 *Ultimate English Villas*, 2 BHK Flat\n\nAapka comfortable budget kitna rahega?`
+      english: `${n}we have this project:\n🏢 *Ultimate English Villas*, 2 BHK Flat and Plots\n\nWhat budget would you be comfortable with?`,
+      hinglish: `${n}humare paas ye project hai:\n🏢 *Ultimate English Villas*, 2 BHK Flat aur Plots\n\nAapka comfortable budget kitna rahega?`
     }
   };
   return m[type]?.[lang] || null;
@@ -1126,19 +1265,45 @@ function buildOfficeReply(lang, name, share) {
     : `${n}yeh raha hamara head office 📍\n\n${OFFICE_INFO.address}\n\n${OFFICE_INFO.link}`;
 }
 
-function buildPriceReply(project, lang, name, budgetKnown) {
+function buildPriceReply(project, lang, name, budgetKnown, askText) {
   const n = nameStr(name);
   if (!project) {
     return lang === 'english'
       ? `${n}pricing depends on the project. Which one interests you?`
       : `${n}pricing project ke hisaab se hai. Aap kaunse project me interested hain?`;
   }
-  const price = getPrice(project.name);
-  if (!price) { console.log(`⚠️ Price nahi mila: ${project.name} | abhi loaded: ${Object.keys(LIVE_PRICES).join(', ') || 'koi nahi'} | last sheet read: ${livePricesAt ? new Date(livePricesAt).toISOString() : 'kabhi nahi'}`); return null; }
+  let price = getPrice(project.name);
+  if (!price) { refreshPricesIfMissing(project.name).catch(() => { }); console.log(`⚠️ Price nahi mila: ${project.name} | abhi loaded: ${Object.keys(LIVE_PRICES).join(', ') || 'koi nahi'} | last sheet read: ${livePricesAt ? new Date(livePricesAt).toISOString() : 'kabhi nahi'}`); return null; }
   const en = lang === 'english';
   // Har project ke price ke aage "negotiable" (price negotiable hi hai)
-  const multi = price.includes('|');
-  const lines = price.split('|').map((x) => x.trim()).join('\n');
+  // sheet me ';' se alag ya alag line me likha ho dono chalega; "3BHK -85 lakhs" / "penthouse - 1.25 cr" / "comericial shop" jaisa likha ho to bhi saaf dikhega
+  const tidyLine = (x) => x
+    .replace(/(\d)\s*bhk/ig, '$1 BHK')
+    .replace(/pent\s*-?\s*house/ig, 'Pent House')
+    .replace(/com+er?i?cial|commercail|comercial/ig, 'Commercial')
+    .replace(/\s*[-–—]\s*(?=\d)/, ' - ')
+    .replace(/^\s*([a-z])/, (m, c) => c.toUpperCase());
+  let priceLines = price.split(/\||;/).map((x) => x.trim()).filter(Boolean).map(tidyLine);
+  // [TYPE KA PRICE] client ne khaas type poochha ("pent house ka price", "shop ka rate", "3 bhk") aur sheet me us type ki line hai -> sirf wahi line; nahi to saari lines
+  let onlyType = false;
+  if (askText && priceLines.length > 1) {
+    const q = String(askText).toLowerCase();
+    const want = /pent\s*house|penthouse/.test(q) ? /pent/i
+      : /\b4\s*bhk\b/.test(q) ? /(^|[^t]\s)4\s*bhk|^4\s*bhk/i
+      : /\b3\s*bhk\b/.test(q) ? /3\s*bhk/i
+      : /\b2\s*bhk\b/.test(q) ? /2\s*bhk/i
+      : /\b(shop|shops|commercial|showroom|dukaan)\b/.test(q) ? /shop|commercial/i
+      : /\b(plot|plots)\b/.test(q) ? /plot/i
+      : /\bduplex\b/.test(q) ? /duplex/i : null;
+    if (want) {
+      let hit = priceLines.filter((l) => want.test(l));
+      if (/\b4\s*bhk\b/.test(q) && !/pent/.test(q)) hit = hit.filter((l) => !/pent/i.test(l)).length ? hit.filter((l) => !/pent/i.test(l)) : hit;
+      if (hit.length && hit.length < priceLines.length) { priceLines = hit; onlyType = true; }
+    }
+  }
+  const multi = priceLines.length > 1 || onlyType;
+  const lines = priceLines.join('\n');
+  if (onlyType) price = priceLines.join(' ; ');
   const line = multi
     ? (en ? `${n}${project.name} price:\n${lines}\n\nThese prices are negotiable.` : `${n}${project.name} ka price:\n${lines}\n\nYe price negotiable hai.`)
     : (en ? `${n}${project.name} price is ${price}, which is negotiable.` : `${n}${project.name} ka price ${price} hai, jo ki negotiable hai.`);
@@ -1257,6 +1422,14 @@ const buildBudgetReply = (lang, project) => {
 // Bot ne client ko abhi jo EK project bataya (jaise "2 BHK ke liye English Villas hai"), use yaad rakhte hain; client agle message me
 // "price / location / budget" bole to dobara "kaunsa project?" nahi puchte. Jab bot ne 2+ projects ki list di ho to ye khaali ho jata hai.
 const suggestedProjects = new Map();   // phone -> { name, exp }
+// [NO IDEA] client ne bola "mujhe kisi project ka nahi pata / not aware about any" -> sab projects ek baar dikhao, phir baar-baar project mat poochho, property type poochho
+const noIdeaAt = new Map();   // phone -> time
+const NO_IDEA_RE = /\b(not\s*aware|dont\s*know|don'?t\s*know|do\s*not\s*know|no\s*idea|not\s*sure\s*(which|about)|aware\s*about\s*any|know\s*(about\s*)?any|pata\s*n(a|h)i|n(a|h)i\s*pata|n(a|h)i\s*malum|malum\s*n(a|h)i|jaankari\s*n(a|h)i|jankari\s*n(a|h)i|aap\s*hi\s*bata|you\s*suggest|suggest\s*(me|kar)|recommend)\b/i;
+const noIdeaActive = (phone) => (Date.now() - (noIdeaAt.get(phone) || 0)) < 30 * 60 * 1000;
+const buildAskTypeReply = (lang) => lang === 'english'
+  ? `Sure 😊 To suggest the right project, are you looking for a flat, a duplex or a plot?`
+  : `Zaroor 😊 Sahi project batane ke liye, aap flat, duplex ya plot — kis me interested hain?`;
+const askedBhk = new Map();   // phone -> { bhk, exp }  (client ne jo BHK poochha, "uska price" me usi BHK ka rate dene ke liye)
 function projectsMentioned(text) {
   const t = String(text || '').toLowerCase();
   const names = new Set();
@@ -1422,6 +1595,7 @@ async function approveBDM(phoneNumber, state, lang, note) {
 async function startVisitFlow(phoneNumber, state, lang) {
   clearPending(phoneNumber);
   if (!state.currentProject) {
+    if (noIdeaActive(phoneNumber)) return R([lang === 'english' ? `Happy to arrange a visit 😊 Just tell me which type you prefer — flat, duplex or plot — and I will pick the right project for you.` : `Visit zaroor karwa denge 😊 Bas bataiye aapko flat, duplex ya plot me se kya chahiye, main sahi project suggest kar dunga.`]);
     setPending(phoneNumber, 'visit_project');
     return R([buildAskProjectForVisit(lang)]);
   }
@@ -1512,6 +1686,9 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
   state.language = lang;
   if (!isNegative(receivedText)) noThanksCount.delete(phoneNumber);
 
+  // [DEVANAGARI -> ROMAN] "2 बीएचके फ्लैट", "अल्टीमेट हाइट", "दो बीएचके", "प्लॉट", "पेंट हाउस" jaise Hindi me likhe project / type ke shabd Roman me badal do, taaki saare rules (BHK list, type, project detect) Hindi me bhi chalein. Language upar lock ho chuki hai.
+  if (/[\u0900-\u097F]/.test(receivedText)) { const wasPrice = isPriceQuery(receivedText); receivedText = devaToRoman(receivedText); if (wasPrice && !isPriceQuery(receivedText)) receivedText += ' price'; }
+
   // Project / BHK / budget detection
   let detectedProject = detectProjectFromAnyText(receivedText);
   // Ek hi message me 2-3 projects ka naam aaye: jis project ki baat chal rahi thi wahi current rahe; wo na ho to message me sabse aakhir me bola gaya project
@@ -1581,7 +1758,7 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
   }
 
   // 1b2. [LANGUAGE MAANGI] client ne khud kaha "English me", "Hindi me baat karo" -> wahi language lock
-  if (wordCount(receivedText) <= 5 && !detectedProject && /^\s*(please\s+|plz\s+)?(in\s+|speak\s+in\s+)?(english|angrezi|hindi|hinglish)\b[\w\s]{0,22}$/i.test(receivedText)) {
+  if (wordCount(receivedText) <= 5 && !/vil+a|villa|borda|ultimate/i.test(receivedText) && /^\s*(please\s+|plz\s+)?(in\s+|speak\s+in\s+)?(english|angrezi|hindi|hinglish)\b[\w\s]{0,22}$/i.test(receivedText)) {
     const wantEnglish = /english|angrezi/i.test(receivedText);
     console.log('➡️ Branch: client ne language maangi:', wantEnglish ? 'english' : 'hinglish');
     langLock.set(phoneNumber, wantEnglish ? 'english' : 'hinglish');
@@ -1722,7 +1899,7 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
         clearPending(phoneNumber);
         console.log('➡️ Branch: price (project chosen)');
         const budgetKnownNow = !!state.budget;
-        const pr = buildPriceReply(tgt, lang, state.name, budgetKnownNow);
+        const pr = buildPriceReply(tgt, lang, state.name, budgetKnownNow, receivedText);
         if (pr) {
           priceGivenAt.set(`${phoneNumber}|${tgt.name}`, Date.now());
           return R([qualifyReply(phoneNumber, state, lang, pr)]);
@@ -1927,9 +2104,18 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
   if (state.askingVisitDate || state.askingVisitTime) {
     const asksSomething = /\?/.test(receivedText) || isPriceQuery(receivedText) || isLocationRequest(receivedText) ||
       isDetailsRequest(receivedText) || isInventoryDetailQuery(receivedText) || isOfficeRequest(receivedText) ||
-      isDirectBDMRequest(receivedText) || wordCount(receivedText) > 6;
+      isDirectBDMRequest(receivedText) || isPriceObjection(receivedText) || wordCount(receivedText) >= 3;   // [FLOW] client kuch aur pooch raha hai (negotiation, size, loan...) -> visit sawaal ke chakkar me mat atkao, normal jawab do
     const gotDay = state.askingVisitDate && extractDay(receivedText);
     const gotTime = state.askingVisitTime && extractTime(receivedText, true);
+    // [FLOW] "Ok / Thik hai / haan" -> "samajh nahi paya" nahi; seedha nudge, wahi sawaal pyaar se
+    if (!gotDay && !gotTime && !detectedProject && ACK_RE.test(norm(receivedText).replace(/[।!.]+\s*$/, ''))) {
+      console.log('➡️ Branch: visit flow me ok / thik hai');
+      return R([state.askingVisitDate
+        ? (lang === 'english' ? `Great 😊 Which day would you like to come, tomorrow, day after, or a specific day like Sunday?`
+          : `Ji 😊 Aap kaunsa din aana chahenge, kal, parso, ya koi specific din (jaise Sunday)?`)
+        : (lang === 'english' ? `Great 😊 What time would you like to come? (9:30 AM to 6:30 PM)`
+          : `Ji 😊 Aap kis time aana chahenge? (subah 9:30 se shaam 6:30 ke beech)`)]);
+    }
     if (!asksSomething && !gotDay && !gotTime) {
       if (detectedProject) {   // client ne visit ke beech project ka naam bola / badla -> use maan kar wahi sawaal dobara
         console.log('➡️ Branch: visit flow project confirm');
@@ -2007,6 +2193,23 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
     return askGemini(phoneNumber, receivedText, state, lang, { hint: OBJECTION_HINT, prefs });
   }
 
+  // 10a0. [SIZE FOLLOW-UP] size ke baad client ne poochha "Or kitne tk jata hai / sabse bada kitna / 600 se kitna badha hai" -> poori range (chhota se bada), sirf "shuru hota hai" nahi
+  if (!brochureOnly && !pending && (detectedProject || currentProjectData) && wordCount(receivedText) <= 10 &&
+    /(kitne|kitna)\s*(tk|tak)\s*(jata|jaata|jati|jaati|jayega|jaayega|hai|hota|chalta)|sabse\s*(bada|badi|bade|zyada|jyada)|\b(biggest|largest|maximum|max)\b|upar\s*(tk|tak)|kitn[ae]\s*(badha|bada|badi|badhe|bade)\b|bada\s*size|\bkitna\s*(or|aur)\s*(bada|badha)/i.test(receivedText) &&
+    !/\b(price|rate|budget|lakh|lac|cr|crore|km|kilometer)\b/i.test(receivedText)) {
+    let sized = false;
+    try { sized = /sq\s*ft|sqft|square\s*feet|\bsize\b/i.test(await getLastBotMessage(phoneNumber)) || /\b(size|sqft|sq\s*ft|bhk|flat|plot)\b/i.test(receivedText); } catch (_) { sized = /\b(size|sqft|sq\s*ft|bhk|flat|plot)\b/i.test(receivedText); }
+    if (sized) {
+      const sizeTarget0 = detectedProject || currentProjectData;
+      const range0 = await getSizeRange(sizeTarget0.name);
+      if (range0) {
+        console.log(`➡️ Branch: size follow-up (poori range ${range0.min}-${range0.max})`);
+        return R([buildSizeRangeReply(sizeTarget0.name, range0, lang)]);
+      }
+      return askGemini(phoneNumber, receivedText, state, lang, { hint: SIZE_ONLY_HINT + ' The client is asking how big the sizes go, so clearly mention the BIGGEST size too (smallest to biggest).', prefs });
+    }
+  }
+
   // 10a. Size puchha (koi khaas size/corner/facing nahi) -> sabse chhota se sabse bada size, sheet se
   if (!brochureOnly && SIZE_HINT_NEEDED(receivedText) && wordCount(receivedText) <= 8 && !/\b(corner|facing|east|west|north|south|purab|paschim|uttar|dakshin|available|bacha|bache)\b/i.test(receivedText)) {
     const sizeTarget = detectedProject || currentProjectData;
@@ -2019,29 +2222,134 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
     }
   }
 
+  // 5a00. Client "villa" (property type) ka price / availability puchhe -> hamare paas villa nahi hai; Ultimate English Villas project me 2 BHK flats aur plots hain (project ka poora naam likha ho to ye branch nahi)
+  if (!MEDIA_RE.test(receivedText) && /\b(villa|villas|vila|vilas|villaa|villaas|bungalow|bungalows|kothi)\b/i.test(receivedText) &&
+    !/\b(english|inglish|engish|englsh|engilsh|ultimate|ultimat)\b/i.test(receivedText) &&
+    (isPriceQuery(receivedText) || /\b(hai|h|hain|available|milega|milta|chahiye|chahie|chaiye|dikha|batao|bataiye|do|you\s*have|have\s*you|any)\b/i.test(receivedText) || /\?/.test(receivedText)) &&
+    wordCount(receivedText) >= 2) {
+    console.log('➡️ Branch: client ne villa (property type) puchha, villa nahi hai');
+    const ev = PROJECT_LOCATIONS['ultimate english villas'];
+    const wantsFlat = /\b(flat|flats|apartment|apartments)\b/i.test(receivedText);
+    const wantsPrice = isPriceQuery(receivedText);
+    const parts = [lang === 'english'
+      ? `${nameStr(state.name)}we do not have villas available right now 🙏 We have flats in *Ultimate Heights* (3 BHK, 4 BHK and Pent House) and *Ultimate English Villas* (2 BHK flats and plots).`
+      : `${nameStr(state.name)}hamare paas villa available nahi hai 🙏 Hamare paas flats hain: *Ultimate Heights* (3 BHK, 4 BHK aur Pent House) aur *Ultimate English Villas* (2 BHK flats aur plots).`];
+    if (wantsPrice && ev) {
+      const projs = [ev];
+      if (wantsFlat) { const uh = PROJECT_LOCATIONS['ultimate heights']; if (uh) projs.unshift(uh); }
+      parts.push(projs.map((p) => buildPriceReply(p, lang, null, true, wantsFlat ? 'flat' : '') || (lang === 'english' ? `${p.name}: our expert will confirm the exact price for you.` : `${p.name}: exact price hamare expert aapko confirm kar denge.`)).join('\n\n'));
+    } else {
+      parts.push(lang === 'english' ? 'Which one would you like to know about — flats or plots?' : 'Aap flats ke baare me jaanna chahenge ya plots ke?');
+    }
+    if (ev) { state.currentProject = ev.name; if (!state.discussedProjects.includes(ev.name)) state.discussedProjects.push(ev.name); await saveState(state); }
+    return R([wantsPrice ? qualifyReply(phoneNumber, state, lang, parts.join('\n\n')) : parts.join('\n\n')]);
+  }
+
+  // 5a01. "Jis ke 1 km me college hospital mandir ho" -> sheet ke "Hospital nearby / School / college nearby / Mandir" se un projects ko batao (client ke type: flat / plot / duplex ke hisaab se)
+  if (Object.keys(LIVE_NEARBY).length && !MEDIA_RE.test(receivedText) &&
+    /\b(college|colleges|school|schools|hospital|hospitals|clinic|mandir|temple|mandirs|dispensary|medical)\b/i.test(receivedText) &&
+    /(paas|pass|near|nearby|aas\s*paas|aaspaas|ke\s*andar|andar|meter|mtr|km|distance|ho\b|hai|h\b|hain|ho\s*vha|jaha|jahan|jis|where|within|koi)/i.test(receivedText) && wordCount(receivedText) >= 3) {
+    const wantS = /\b(college|colleges|school|schools)\b/i.test(receivedText);
+    const wantH = /\b(hospital|hospitals|clinic|dispensary|medical)\b/i.test(receivedText);
+    const wantM = /\b(mandir|mandirs|temple)\b/i.test(receivedText);
+    const limit = parseDistanceLimitKm(receivedText);
+    // project pehle se chuna hua hai aur client "jis ke / koi project / which" nahi bol raha -> sirf usi project ke baare me
+    const scopeP = detectedProject || (currentProjectData && !/\b(jis|jisme|jaha|jahan|koi|kaun|kaunse|which|any|projects)\b/i.test(receivedText) ? currentProjectData : null);
+    const pt = detectPropertyType(receivedText);
+    const typeRe = { flat: /flat/i, plot: /plot/i, duplex: /duplex/i, villa: /bhk|villa/i, commercial: /commercial|shop/i }[pt];
+    const buildFor = (useLimit) => Object.values(PROJECT_LOCATIONS).map((p) => {
+      if (scopeP && scopeP.name !== p.name) return null;
+      if (!scopeP && typeRe && !typeRe.test(p.type)) return null;
+      const key = Object.keys(LIVE_NEARBY).find((k) => projectNameMatches(LIVE_NEARBY[k].name, p));
+      if (!key) return null;
+      const d = LIVE_NEARBY[key];
+      const lines = [];
+      const addItems = (label, txt) => {
+        if (!txt) return;
+        let items = parseNearbyItems(txt);
+        if (useLimit && limit != null) items = items.filter((x) => x.km <= limit);
+        items.sort((a, b) => a.km - b.km);
+        if (items.length) lines.push(`• ${label}: ${items.slice(0, 3).map((x) => `${x.name} (${fmtKm(x.km)})`).join(', ')}`);
+        else if (!(useLimit && limit != null) && txt) lines.push(`• ${label}: ${txt}`);
+      };
+      if (wantS) addItems('School / College', d.school);
+      if (wantH) addItems('Hospital', d.hospital);
+      if (wantM && d.mandir) lines.push(lang === 'english' ? '• Temple (Mandir): inside the project itself' : '• Mandir: project ke andar hi hai');   // sheet me Amenity row = project ki apni suvidha
+      if (!lines.length) return null;
+      return `🏢 *${p.name}* – ${p.type}\n${lines.join('\n')}`;
+    }).filter(Boolean);
+    let blocks = limit != null ? buildFor(true) : buildFor(false);
+    let relaxed = false;
+    if (!blocks.length && limit != null) { blocks = buildFor(false); relaxed = true; }
+    if (blocks.length) {
+      console.log('➡️ Branch: college / hospital / mandir ke paas projects');
+      const head = lang === 'english'
+        ? `${nameStr(state.name)}${limit != null && !relaxed ? `within ${fmtKm(limit)}` : 'nearby'}, these projects fit:`
+        : `${nameStr(state.name)}${limit != null && !relaxed ? `${fmtKm(limit)} ke andar` : 'aas paas'} ye projects aapke kaam ke hain:`;
+      const note = relaxed ? (lang === 'english' ? '\n(Nothing is listed within that exact distance; these are the nearest ones.)' : '\n(Itni hi doori me sheet me kuch nahi mila, ye sabse paas ke hain.)') : '';
+      return R([qualifyReply(phoneNumber, state, lang, `${head}${note}\n\n${blocks.join('\n\n')}`)]);
+    }
+  }
+
+  // 5a0. "25 lakh me D Mart ke paas kaha par hai" / "AIIMS ke aas paas koi project" -> sheet ke landmark distance se un projects ko batao (client ke type ke hisaab se: flat / plot / duplex / BHK)
+  if (!detectedProject && LIVE_LANDMARKS.length && !MEDIA_RE.test(receivedText) &&
+    /(paas|pass|near|nearby|aas\s*paas|aaspaas|nazdeek|nazdik|close|around|distance|doori|kitna\s*door|kitni\s*door|kaha|kahan|kidhar|where|koi\s*project|which\s*project|kaunsa\s*project|konsa\s*project|project)/i.test(receivedText)) {
+    const lmName = findLandmarkInText(receivedText);
+    if (lmName) {
+      console.log(`➡️ Branch: landmark ke paas projects (${lmName})`);
+      const key = landmarkKey(lmName);
+      const rowsFor = LIVE_LANDMARKS.filter((x) => landmarkKey(x.landmark) === key);
+      let list = Object.values(PROJECT_LOCATIONS).map((p) => {
+        const hit = rowsFor.find((x) => projectNameMatches(x.project, p));
+        return hit ? { p, km: hit.km } : null;
+      }).filter(Boolean).sort((a, b) => a.km - b.km);
+      if (list.length) {
+        const pt = detectPropertyType(receivedText);
+        const bhks = detectBHKs(receivedText);
+        const typeRe = { flat: /flat/i, plot: /plot/i, duplex: /duplex/i, villa: /bhk|villa/i, commercial: /commercial|shop/i }[pt];
+        let f = list;
+        if (bhks.length) f = f.filter((x) => (x.p.bhks || []).some((b) => bhks.includes(b)));
+        else if (typeRe) f = f.filter((x) => typeRe.test(x.p.type));
+        if (f.length) list = f;
+        const shown = String(lmName).replace(/\s*\(.*?\)\s*/g, ' ').trim();
+        const lines = list.map((x) => `🏢 *${x.p.name}*, ${x.p.type}: ${x.km} km`).join('\n');
+        const body = lang === 'english'
+          ? `${nameStr(state.name)}we have these projects near ${shown}:\n${lines}`
+          : `${nameStr(state.name)}${shown} ke paas hamare ye projects hain:\n${lines}`;
+        return R([qualifyReply(phoneNumber, state, lang, body, { typeReply: true })]);
+      }
+    }
+  }
+
   // 5b2. Sirf "2 bhk flat" / "4 bhk chahiye" jaisa browse message -> us BHK ka project seedha batao (Gemini ko nahi), phir purpose / budget ka sawaal
-  if (!pending && !detectedProject && detectBHK(receivedText) && !MEDIA_RE.test(receivedText)) {
+  if ((!pending || ['budget', 'purpose', 'details_project', 'price_project', 'location_project', 'landmark_project'].includes(pending.type)) && !detectedProject && detectBHK(receivedText) && !MEDIA_RE.test(receivedText)) {   // budget / purpose ka sawaal pending ho tab bhi "2 bhk" browse samjho
     const toks = String(receivedText).toLowerCase().replace(/(\d)\s*(bhk|bh)\b/g, ' $1 bhk ').split(/[^a-z0-9\u0900-\u097F]+/).filter(Boolean);
-    const FILLER = new Set(['do','you','have','any','there','is','are','got','has','can','i','we','get','show','me','tell','us','please','pls','sir','madam','1','2','3','4','5','bhk','bh','flat','flats','apartment','apartments','chahiye','chaiye','chahie','chahta','chahte','hai','ha','ka','ke','ki','liye','me','mein','need','want','looking','for','a','the','i','am','please','pls','hme','hamein','humein','mujhe','muje','dikhao','batao','bataiye','btao','show','yes','haan','ji','sir','bhai']);
-    const bhkN = detectBHK(receivedText);
-    const BHK_PROJECT = { '2 BHK': 'Ultimate English Villas', '4 BHK': 'Ultimate Heights', '3 BHK': 'Signature Heritage' };
-    const tgt = Object.values(PROJECT_LOCATIONS).find((p) => p.name === BHK_PROJECT[bhkN]);
-    if (tgt && toks.length && toks.every((t) => FILLER.has(t))) {
+    const FILLER = new Set(['flate','flates','flaat','flaats','flatt','flat','flats','bhk','apartment','apartments','project','projects','pls','please','plz','details','detail','info','hai','hain','h','kya','ho','hoga','milega','milta','mil','sakta','sakte','ya','avail','available','availble','फ्लैट','फ़्लैट','फ्लैट्स','फ़्लैट्स','फ्लेट','चाहिए','चाहिये','चहिए','चाहिऐ','में','मे','है','हैं','के','का','की','लिए','मुझे','हमें','हमे','मेरे','चाहता','चाहती','चाहते','हूं','हूँ','बीएचके','mujhe','hume','humko','mere','liye','chahiye','chahta','chahte','chahti','chaiye','do','you','have','any','there','is','are','got','has','can','i','we','get','show','me','tell','us','please','pls','sir','madam','1','2','3','4','5','bhk','bh','flat','flats','apartment','apartments','chahiye','chaiye','chahie','chahta','chahte','hai','ha','ka','ke','ki','liye','me','mein','need','want','looking','for','a','the','i','am','please','pls','hme','hamein','humein','mujhe','muje','dikhao','batao','bataiye','btao','show','yes','haan','ji','sir','bhai']);
+    const bhkAll = detectBHKs(receivedText);   // "2BHk /3bhk" -> dono BHK ke saare projects
+    const bhkN = bhkAll[0] || detectBHK(receivedText);
+    let tgts = Object.values(PROJECT_LOCATIONS).filter((p) => (p.bhks || []).some((b) => bhkAll.includes(b) || b === bhkN))
+    // client ne saaf "flat" bola hai -> duplex wale project (Heritage) is list me nahi
+    if (detectPropertyType(receivedText) === 'flat') { const onlyFlats = tgts.filter((p) => !(/duplex/i.test(p.type) && !/flat/i.test(p.type))); if (onlyFlats.length) tgts = onlyFlats; }   // us BHK wale saare projects (sheet ke hisaab se)
+    const tgt = tgts.length === 1 ? tgts[0] : null;
+    if (tgts.length && toks.length && toks.every((t) => FILLER.has(t))) {
       console.log('➡️ Branch: BHK browse');
-      // client pehle se kisi aur project par baat kar raha ho ("Do you have any 3BHK?") -> uska project mat badlo, sirf suggest karo
-      const keepCurrent = state.currentProject && state.currentProject !== tgt.name;
-      if (!keepCurrent) state.currentProject = tgt.name;
-      if (!state.discussedProjects.includes(tgt.name)) state.discussedProjects.push(tgt.name);
+      if (pending && ['details_project', 'price_project', 'location_project', 'landmark_project'].includes(pending.type)) clearPending(phoneNumber);   // "kaunse project ki details" pending thi, client ne BHK poochha -> brochure pending hata do
+      // client pehle se kisi aur project par baat kar raha ho ("Do you have any 3BHK?") -> uska project mat badlo, sirf suggest karo; kai project hon to koi ek set nahi karte
+      const keepCurrent = !tgt || (state.currentProject && state.currentProject !== tgt.name);
+      if (tgt && !keepCurrent) state.currentProject = tgt.name;
+      askedBhk.set(phoneNumber, { bhk: bhkN, all: bhkAll, exp: Date.now() + 30 * 60 * 1000 });
+      for (const p of tgts) if (!state.discussedProjects.includes(p.name)) state.discussedProjects.push(p.name);
       if (!keepCurrent) state.currentInterest = bhkN;
       await saveState(state);
       if (!keepCurrent) {
         syncLead(phoneNumber, state);
         updateLead(phoneNumber, { project: tgt.name }).catch((err) => console.error('Sheet update error:', err.message));
       }
-      const kind = tgt.name === 'Signature Heritage' ? '3 BHK Duplex' : tgt.name === 'Ultimate Heights' ? '4 BHK Flat and Pent House' : '2 BHK Flat';
-      const body = lang === 'english'
-        ? `For ${bhkN} we have this project:\n🏢 *${tgt.name}*, ${kind} (${tgt.area})`
-        : `${bhkN} ke liye humare paas ye project hai:\n🏢 *${tgt.name}*, ${kind} (${tgt.area})`;
+      const multiB = bhkAll.length > 1;
+      const lines = tgts.map((p) => `🏢 *${p.name}*, ${multiB ? (p.bhks || []).filter((b) => bhkAll.includes(b)).join(' / ') + ' ' + (/duplex/i.test(p.type) ? 'Duplex' : 'Flat') : p.type} (${p.area})`).join('\n');
+      const body = multiB ? (lang === 'english' ? `For ${bhkAll.join(' / ')} we have ${tgts.length > 1 ? 'these projects' : 'this project'}:\n${lines}` : `${bhkAll.join(' / ')} ke liye humare paas ${tgts.length > 1 ? 'ye projects hain' : 'ye project hai'}:\n${lines}`) : lang === 'english'
+        ? `For ${bhkN} we have ${tgts.length > 1 ? 'these projects' : 'this project'}:\n${lines}`
+        : `${bhkN} ke liye humare paas ${tgts.length > 1 ? 'ye projects hain' : 'ye project hai'}:\n${lines}`;
       return R([qualifyReply(phoneNumber, state, lang, body, { typeReply: true })]);
     }
   }
@@ -2074,12 +2382,63 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
     return askGemini(phoneNumber, receivedText, state, lang, { prefs });
   }
 
+  // 6w. "Log rehne lage hain? / ready to move / under construction? / kab tak banega" -> SIRF Signature Heritage ke liye "abhi under construction hai"; baaki projects ke liye kuch nahi kehna (expert confirm karega)
+  if (/(log\s*(reh|rah)|rehne\s*lag|rahne\s*lag|ready\s*to\s*move|under\s*construction|construction|kab\s*tak\s*(ban|taiyar|tayar|ready|mil)|ban\s*(gaya|chuka|raha|rahe)|taiyar|tayar|completed|already\s*(living|residing)|families?\s*(reh|rah|living)|people\s*(living|staying)|ready\s*(hai|h)\b|possession\s*(kab|date|status))/i.test(receivedText) &&
+    !/\b(visit|dekhne|aana|aaunga|call|brochure|pdf)\b/i.test(receivedText)) {
+    const tgt = detectedProject || currentProjectData || suggestedProjectData(phoneNumber);
+    if (tgt) {
+      console.log('➡️ Branch: construction / log rehne ka status');
+      const isHeritage = /heritage/i.test(tgt.name);
+      const body = isHeritage
+        ? (lang === 'english'
+          ? `${tgt.name} is currently under construction, so nobody has started living there yet.`
+          : `${tgt.name} abhi under construction hai, isliye abhi yahan log rehne nahi lage hain.`)
+        : (lang === 'english'
+          ? `Our expert will share the exact status of ${tgt.name} with you, or you can see it yourself on a site visit.`
+          : `${tgt.name} ka exact status hamare expert aapko bata denge, ya aap site visit par khud dekh sakte hain.`);
+      return R([qualifyReply(phoneNumber, state, lang, body)]);
+    }
+  }
+
+  // 6x. "I am not aware about any" -> saare projects ek baar, phir property type poochho
+  if (!detectedProject && NO_IDEA_RE.test(receivedText) &&
+    (/\b(project|projects|property|any|kisi|koi)\b/i.test(receivedText) || (pending && ['location_project', 'details_project', 'visit_project', 'price_project', 'landmark_project'].includes(pending.type)))) {
+    console.log('➡️ Branch: client ko kisi project ka idea nahi');
+    clearPending(phoneNumber);
+    const first = !noIdeaActive(phoneNumber);
+    noIdeaAt.set(phoneNumber, Date.now());
+    if (!first) return R([buildAskTypeReply(lang)]);
+    const lines = Object.values(PROJECT_LOCATIONS).map((p) => `• *${p.name}* (${p.area}), ${p.type}`).join('\n');
+    return R([lang === 'english'
+      ? `${nameStr(state.name)}no problem at all 😊 Here is what we have:\n${lines}\n\nWhat kind of property are you looking for — a flat, a duplex or a plot?`
+      : `${nameStr(state.name)}koi baat nahi 😊 Hamare paas ye projects hain:\n${lines}\n\nAap kis type ki property dekh rahe hain — flat, duplex ya plot?`]);
+  }
+
+  // 6y. Bot ne "X ke baare me jaanna chahenge?" poochha aur client ne sirf "Yes / Haan" bola -> kya jaanna hai (size / price / location) poochho
+  if (!pending && /^(yes|yeah|yep|yup|ya|yaa|haan|han|ha|haa|haan ji|ji haan|ji ha|bilkul|sure|yes please|please|ho|हाँ|हां|जी हाँ|जी हां)[\s.!।]*$/i.test(receivedText.trim())) {
+    let lastBot = '';
+    try { lastBot = await getLastBotMessage(phoneNumber); } catch (_) { }
+    if (/\?/.test(lastBot) && /(know more|more about|amenities|jaan\w*|details|batau|bataun)/i.test(lastBot) &&
+      !/(visit|budget|investment|own use|number|expert|kab|kis din|when|time|connect|size,? price|size, price)/i.test(lastBot)) {
+      const only = projectsMentioned(lastBot);
+      const tgt = (only.length === 1 && Object.values(PROJECT_LOCATIONS).find((p) => p.name === only[0])) || currentProjectData || suggestedProjectData(phoneNumber);
+      if (tgt) {
+        console.log('➡️ Branch: bare yes -> kya jaanna hai');
+        if (state.currentProject !== tgt.name) { state.currentProject = tgt.name; if (!state.discussedProjects.includes(tgt.name)) state.discussedProjects.push(tgt.name); await saveState(state); }
+        return R([lang === 'english'
+          ? `Great 😊 What would you like to know about ${tgt.name} — size, price or location?`
+          : `Badhiya 😊 ${tgt.name} ke baare me aap kya jaanna chahenge — size, price ya location?`]);
+      }
+    }
+  }
+
   // 7. Location
   if (!brochureOnly && isLocationRequest(receivedText)) {
     console.log('➡️ Branch: location');
     if (/\boffice\b/i.test(receivedText)) return R([buildOfficeReply(lang, state.name, true)]);
     const target = detectedProject || currentProjectData || suggestedProjectData(phoneNumber);
     if (target) return R([qualifyReply(phoneNumber, state, lang, buildLocationReply(target, lang, state.name))]);
+    if (noIdeaActive(phoneNumber)) return R([buildAskTypeReply(lang)]);
     setPending(phoneNumber, 'location_project');
     return R([lang === 'english'
       ? `Which project's location would you like — Ultimate Heights, Signature Heritage, Paradise or English Villas?`
@@ -2089,15 +2448,46 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
   // 8. Price
   if (isPriceQuery(receivedText)) {
     console.log('➡️ Branch: price');
-    const target = detectedProject || currentProjectData || suggestedProjectData(phoneNumber);
+    // [USKA / ISKA] "Uska price kitna hai" -> jis project ka bot ne abhi naam liya (suggest kiya) usi ka; pehle wala current project nahi
+    const ab = askedBhk.get(phoneNumber);
+    // bot ne abhi "2 BHK" ke liye dusra project suggest kiya ho to bare "price / कीमत" usi ka maano (current project ka nahi)
+    const justSuggested = !detectedProject && ab && ab.exp > Date.now() && suggestedProjectData(phoneNumber) && suggestedProjectData(phoneNumber).name !== state.currentProject;
+    const pronoun = !detectedProject && (justSuggested || /\b(uska|uski|uske|iska|iski|iske|us\s*ka|us\s*ki|is\s*ka|is\s*ki|that|its|this\s*one)\b/i.test(receivedText));
+    const sugg = pronoun ? suggestedProjectData(phoneNumber) : null;
+    const target = detectedProject || sugg || currentProjectData || suggestedProjectData(phoneNumber);
+    if (sugg && target === sugg && state.currentProject !== sugg.name) {
+      state.currentProject = sugg.name;
+      if (!state.discussedProjects.includes(sugg.name)) state.discussedProjects.push(sugg.name);
+      await saveState(state);
+      syncLead(phoneNumber, state);
+      updateLead(phoneNumber, { project: sugg.name }).catch((err) => console.error('Sheet update error:', err.message));
+    }
     const priceKey = `${phoneNumber}|${target ? target.name : ''}`;
     const lastGiven = priceGivenAt.get(priceKey);
     if (target && lastGiven && Date.now() - lastGiven < 30 * 60 * 1000) {
       console.log('➡️ Price already shared → Gemini');
       return askGemini(phoneNumber, receivedText, state, lang, { hint: PRICE_REPEAT_HINT, prefs });
     }
+    // [PRICE - DONO PROJECT] koi project chuna nahi gaya par bot ne abhi 2-3 projects bataye the ("Price" / "dono ka price") -> sabhi ka price ek saath
+    if (!target) {
+      let names = [];
+      try { names = projectsMentioned(await getLastBotMessage(phoneNumber)); } catch (_) { }
+      const wantsAll = /\b(both|all|dono|donon|sabhi|sabka|sab|saare|every)\b/i.test(receivedText);
+      if (names.length >= 2 && (names.length <= 3 || wantsAll)) {
+        console.log('➡️ Branch: price of all projects the bot just listed');
+        const abx = askedBhk.get(phoneNumber);
+        const parts = names.map((n) => {
+          const p = Object.values(PROJECT_LOCATIONS).find((x) => x.name === n);
+          if (!p) return null;
+          const bx = abx && abx.exp > Date.now() ? (abx.all || [abx.bhk]).find((b) => (p.bhks || []).includes(b)) : '';
+          return buildPriceReply(p, lang, null, true, `${receivedText} ${bx || ''}`) ||
+            (lang === 'english' ? `${p.name}: our expert will confirm the exact price for you.` : `${p.name}: exact price hamare expert aapko confirm kar denge.`);
+        }).filter(Boolean);
+        if (parts.length) return R([qualifyReply(phoneNumber, state, lang, parts.join('\n\n'))]);
+      }
+    }
     const budgetKnown = !!state.budget;
-    const reply = buildPriceReply(target, lang, state.name, budgetKnown);
+    const reply = buildPriceReply(target, lang, state.name, budgetKnown, pronoun && ab && ab.exp > Date.now() ? `${receivedText} ${ab.bhk}` : receivedText);
     if (!target) setPending(phoneNumber, 'price_project');   // bot ne "kaunse project ka price?" puchha; client ka agla jawab (project / BHK / plot) aate hi price dena hai
     if (reply) {
       if (target) {
@@ -2116,12 +2506,17 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
       /\b(kon[sc]e|which|kitne|all|saare|sabhi)\s*(kon[sc]e\s*)?(\w+\s+)?projects?\b/i.test(receivedText))) {
     console.log('➡️ Branch: projects ki list');
     const wantsOthers = /\b(dusr[ae]|doosr[ae]|dusre|other|another|alag|koi\s*aur)\b/i.test(receivedText);
-    const list = Object.values(PROJECT_LOCATIONS).filter((p) => !(wantsOthers && p.name === state.currentProject));
+    // client ne type bhi bola ("plot nahi hai kya kisi project me") -> sirf us type wale projects
+    const askedType = detectPropertyType(receivedText);
+    const typeFiltered = askedType ? Object.values(PROJECT_LOCATIONS).filter((p) => String(p.type).toLowerCase().includes(askedType === 'villa' ? 'bhk' : askedType)) : [];
+    const list = (typeFiltered.length ? typeFiltered : Object.values(PROJECT_LOCATIONS)).filter((p) => !(wantsOthers && p.name === state.currentProject));
     const lines = list.map((p) => `• *${p.name}* (${p.area}), ${p.type}`).join('\n');
-    setPending(phoneNumber, 'details_project');
+    // sirf tab "details bhejun" (brochure) jab client ne details / info / brochure maangi ho; sirf "sab project batao" par brochure nahi, project ka naam aane par pooch-ke aage badho
+    const wantsDetailsDoc = isDetailsRequest(receivedText) || /\b(details?|detail|info|information|jaankari|jankari)\b/i.test(receivedText);
+    if (wantsDetailsDoc) setPending(phoneNumber, 'details_project');
     return R([lang === 'english'
       ? `${wantsOthers ? 'Our other projects are' : 'We have these projects'}:\n${lines}\n\nWhich one would you like to know about?`
-      : `${wantsOthers ? 'Hamare baaki projects ye hain' : 'Hamare paas ye projects hain'}:\n${lines}\n\nKiski details bhejun?`]);
+      : `${wantsOthers ? 'Hamare baaki projects ye hain' : 'Hamare paas ye projects hain'}:\n${lines}\n\n${wantsDetailsDoc ? 'Kiski details bhejun?' : 'Aap kis project ke baare me jaanna chahenge?'}`]);
   }
 
   // 9. Brochure / details  (ya bot ne "kaunse project ki details?" puchha tha aur client ne sirf project ka naam bataya)
@@ -2139,6 +2534,7 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
       const pt = ['flat', 'plot', 'duplex', 'villa'].find((t) => String(state.currentInterest).toLowerCase().includes(t));
       if (pt) target = getPropertyTypeProject(pt);
     }
+    if (!target && noIdeaActive(phoneNumber)) return R([buildAskTypeReply(lang)]);
     if (!target) {
       setPending(phoneNumber, 'details_project');   // pehle project poochho; client ka jawab (project ka naam) aate hi PDF jayegi
       return R([lang === 'english'
@@ -2181,7 +2577,7 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
   }
 
   // 10b. Client ne sirf project ka naam bola -> koi jaankari nahi, bas puchho kya jaanna hai
-  if (detectedProject && wordCount(receivedText) <= 3 && !/\?/.test(receivedText) && !detectPropertyType(receivedText)) {
+  if (detectedProject && wordCount(receivedText) <= 3 && !/\?/.test(receivedText) && (!detectPropertyType(receivedText) || /english\s*villas?/i.test(receivedText))) {   // "English villas" me "villas" property type nahi, project ka naam hai
     console.log('➡️ Branch: project name only');
     return R([lang === 'english'
       ? `${nameStr(state.name)}great choice! What would you like to know about ${detectedProject.name}, size, price or location?`
@@ -2425,6 +2821,7 @@ async function runTestReset(phoneNumber, io) {
   prefsMemory.delete(phoneNumber);
   gemQuestionCount.delete(phoneNumber);
   topicsSeen.delete(phoneNumber);
+  altAsked.delete(phoneNumber);   // test reset ke baad alternate number dobara poochha jaye
   flowInfoMsgs.delete(phoneNumber);
   budgetAcked.delete(phoneNumber);
   flowAskedAt.delete(phoneNumber);
@@ -2590,8 +2987,8 @@ async function runPipeline(phoneNumber, userName, receivedText, io, opts) {
 // JALDI-JALDI AAYE MESSAGES: thoda ruk ke sab ek saath padho, phir ek hi jawab
 // Client ke aakhri message ke BATCH_WAIT_MS baad (aur pehle message se zyada se zyada BATCH_MAX_MS) bot padhna shuru karta hai.
 // ════════════════════════════════════════════════
-const BATCH_WAIT_MS = 3000;
-const BATCH_MAX_MS = 8000;
+const BATCH_WAIT_MS = 5000;    // client ke aakhri message ke 5 sec baad padhna shuru (jaldi-jaldi 2-4 message ek saath padhne ke liye)
+const BATCH_MAX_MS = 15000;
 const inboundBuffers = new Map();   // phone -> { items: [{ message, value }], timer, firstAt }
 
 function inboundText(m) {
