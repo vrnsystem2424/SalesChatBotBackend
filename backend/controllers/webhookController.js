@@ -801,6 +801,7 @@ ${projectSummary}
 PRICES: use ONLY the "STARTING PRICES" list given in the context below (it comes live from our sheet). If a project's price is not in that list, do not guess or quote any price; say our expert will confirm the exact price.
 
 STYLE:
+- You are PRIYA, a woman. In Hinglish ALWAYS use feminine forms for yourself: "main kar sakti hu", "karti hu", "deti hu", "leti hu", "bata dungi", "bhej rahi hu", "chahti hu", "samajh nahi paayi". NEVER masculine forms (sakta, karta, dunga, raha hu, chahta, paya).
 - Write ONLY in Roman letters. Reply in the language given on the "Reply language" line of the context (English or Hinglish) and stay in it for the whole chat, even if the client mixes in words of the other language. NEVER use Devanagari.
 - Be respectful: use "aap", "ji", "zaroor", "bilkul" naturally. Warm, calm, never pushy.
 - Usually 2-4 short lines. For plot lists you may use up to 6 lines. ALWAYS finish every sentence; never stop mid-word.
@@ -857,7 +858,7 @@ WHEN YOU DO NOT KNOW SOMETHING (not in data, legal/registry/loan/possession date
 - If the client says the price fits or is within his budget (for example "25 lac ka aa raha hai", "budget me hai", "theek hai ye rate"), take it as a positive sign: agree warmly in one short line, mention the project is a good match, and add the marker [[ASK_VISIT]]. Do NOT ask whether our experts should call, and never contradict him.
 - If the client gives a budget and asks what suits it, use the STARTING PRICES list and the LIVE DATA to suggest only the projects or units that fit that budget (for plots: size = budget / rate per sqft, say roughly), in 2-3 short lines.
 - NEVER write any Google Drive / Docs link. Brochures, layouts and floor plans are sent by our system as a PDF when the client asks for the brochure, details or layout. Do not offer to "share a link"; if the client asks for it, say you are sending it right away.
-- Respond like a humble human: appreciate the question, say you want to give the exact correct information, so you will confirm with our experts, and offer that our expert can call them. Example tone: "Bahut accha sawaal hai ji. Main galat info nahi dena chahta, isliye hamare expert se confirm karwa leta hu. Kya wo aapko call kar dein?"
+- Respond like a humble human: appreciate the question, say you want to give the exact correct information, so you will confirm with our experts, and offer that our expert can call them. Example tone: "Bahut accha sawaal hai ji. Main galat info nahi dena chahti, isliye hamare expert se confirm karwa leti hu. Kya wo aapko call kar dein?"
 - Then add the exact marker [[UNSURE]] at the very end of your reply.
 
 PRICE CONCERNS ("price jada hai", "mehenga hai", "discount"):
@@ -956,9 +957,19 @@ function stripBankClaims(text, lang) {
 function humanFallback(lang) {
   return lang === 'english'
     ? `Thank you for asking! I want to give you the exact, correct information, so let me confirm this with our experts. Would you like them to call you?`
-    : `Aapka sawaal bilkul sahi hai ji. Main galat jaankari nahi dena chahta, isliye ise hamare experts se confirm karwa leta hu. Kya wo aapko call kar dein?`;
+    : `Aapka sawaal bilkul sahi hai ji. Main galat jaankari nahi dena chahti, isliye ise hamare experts se confirm karwa leti hu. Kya wo aapko call kar dein?`;
 }
 
+// [FEMALE VOICE] bot ka naam Priya hai -> Hinglish me apne liye female form. Gemini galti se "sakta hu / dunga" likhe to bhejne se pehle theek kar deta hai (sirf pehla vyakti, "aap kar sakte hain" jaise shabd nahi chhute).
+const MALE2FEM = { sakta: 'sakti', karta: 'karti', deta: 'deti', leta: 'leti', raha: 'rahi', rha: 'rhi', chahta: 'chahti', jaanta: 'jaanti', samajhta: 'samajhti', dekhta: 'dekhti', batata: 'batati', bhejta: 'bhejti', dikhata: 'dikhati', rakhta: 'rakhti', milta: 'milti', lagta: 'lagti', pata: 'pati', paata: 'paati', sunta: 'sunti', kehta: 'kehti' };
+function femalize(text) {
+  if (typeof text !== 'string') return text;
+  return text
+    .replace(/\b(sakta|karta|deta|leta|raha|rha|chahta|jaanta|samajhta|dekhta|batata|bhejta|dikhata|rakhta|milta|lagta|sunta|kehta)(\s+)(hu|hun|hoon)\b/gi, (m, w, sp, h) => `${MALE2FEM[w.toLowerCase()]}${sp}${h}`)
+    .replace(/\b(pata|paata)(\s+)(hu|hun|hoon)\b/gi, (m, w, sp, h) => `${MALE2FEM[w.toLowerCase()]}${sp}${h}`)
+    .replace(/\b(nahi|nhi)(\s+)(paya|paaya)\b/gi, (m, n, sp) => `${n}${sp}paayi`)
+    .replace(/\b(dunga|bataunga|dikhaunga|karunga|bhejunga|karwaunga|lunga|rakhunga|milunga|dekhunga|batunga|puchunga|samjhaunga|samjhunga|sunaunga|kahunga|bulaunga|arrange\s+kar\s+dunga)\b/gi, (m) => m.replace(/unga$/i, 'ungi'));
+}
 // Akela "ji" -> "Naam Ji" (jawab me ek hi baar); naam na ho to akela ji hata do
 function fixJiWithName(text, firstName) {
   const t = String(text || '');
@@ -1201,7 +1212,7 @@ I'm Priya, Property Advisor from *Signature Group*.
 We have been active in the real estate industry for the last *37 years*, operating across *3 states* and *10 cities*. We have successfully delivered *7,487+ properties*, covering a total area of *3.33 crore sq. ft* on time. Our 37 years of experience help you make the right property decision with confidence.
 
 To assist you better, may I know *what you are looking for*?
-(e.g., *Flats* (2, 3 or 4 BHK), *Duplex*, *Pent House*, *Plots*, *Commercial Shops*, or something else?)`;
+(e.g., *Flats (2, 3 or 4 BHK)* , *Duplex*, *Pent House*, *Plots*, *Commercial Shops*, or something else?)`;
   }
   return `${hello}
 Main Priya hu, *Signature Group* se Property Advisor.
@@ -1309,7 +1320,7 @@ function buildPriceReply(project, lang, name, budgetKnown, askText) {
     : (en ? `${n}${project.name} price is ${price}, which is negotiable.` : `${n}${project.name} ka price ${price} hai, jo ki negotiable hai.`);
   // Budget pata ho to price ke baad koi sawaal nahi (site visit / expert ka sawaal tabhi jab client interested lage)
   if (budgetKnown) return line;
-  const ask = en ? `May I know your budget?` : `Kya main aapka budget jaan sakta hu?`;
+  const ask = en ? `May I know your budget?` : `Kya main aapka budget jaan sakti hu?`;
   return `${line}\n\n${ask}`;
 }
 
@@ -1405,7 +1416,7 @@ const bdmAckSent = new Set();   // jin clients ko "expert jald call karenge" ka 
 const ACK_RE = /^(ok|okay|okk+|k|kk|thik hai|theek hai|thik|theek|accha|acha|achha|achcha|achchha|acchha|hmm+|hm+|ji|got it|fine|sure|alright|thanks?|thank you|thanks a lot|shukriya|dhanyavad|dhanyawad|thankyou|thank u|thanku|thankyu|thanx|thnx|tysm|thanks\s*a\s*lot|ओ\s*के|ओके|ठीक\s*है(\s*जी)?|ठीक|अच्छा(\s*ठीक\s*है)?|जी|धन्यवाद|शुक्रिया|थैंक\s*यू|थैंक्यू)[\s.!।]*$/i;
 const buildNoThanksReply = (lang) => lang === 'english'
   ? `No problem 😊 What would you like to know? Tell me, and I will share the details.`
-  : `Koi baat nahi 😊 Aap kya jaanna chahte hain? Bataiye, main aapko uski poori jaankari deta hu.`;
+  : `Koi baat nahi 😊 Aap kya jaanna chahte hain? Bataiye, main aapko uski poori jaankari deti hu.`;
 
 // ── BUDGET ka jawab ──
 // Budget bata diya -> tareef + sirf "kya jaanna hai" (payment plan / loan nahi puchna) (budget ka number wapas nahi bolte, range ho sakti hai)
@@ -1429,6 +1440,7 @@ const noIdeaActive = (phone) => (Date.now() - (noIdeaAt.get(phone) || 0)) < 30 *
 const buildAskTypeReply = (lang) => lang === 'english'
   ? `Sure 😊 To suggest the right project, are you looking for a flat, a duplex or a plot?`
   : `Zaroor 😊 Sahi project batane ke liye, aap flat, duplex ya plot — kis me interested hain?`;
+const noPrefAt = new Map();   // phone -> client ne "koi bhi type chalega" kaha (dobara wahi lamba jawab nahi dena)
 const askedBhk = new Map();   // phone -> { bhk, exp }  (client ne jo BHK poochha, "uska price" me usi BHK ka rate dene ke liye)
 function projectsMentioned(text) {
   const t = String(text || '').toLowerCase();
@@ -1453,17 +1465,20 @@ const budgetAcked = new Map();   // phone -> true (budget ka shukriya ek hi baar
 const landmarkQuestion = new Map();   // phone -> { text, exp }
 const isDistanceQuestion = (t) => /\b(doori|doorie|duri|dur|door|distance|how\s*far|nazdik|nazdeek)\b/i.test(t) || /(दूरी|दूर)/.test(t);
 
-// Budget nahi bataya ("pata nahi", "baad me bataunga") -> hamari range bata ke ek baar phir halke se puchho
+// Budget nahi bataya ("pata nahi", "baad me bataunga", "nahi batana"...) -> hamari range bata ke bolo ki budget bataoge to sahi guidance milegi
+// NOTE: ye range sheet se nahi aati, yahin likhi hai. Rate / range badle to sirf ye do line badalna.
+const NO_BUDGET_RANGE_EN = '25 lakh to 2 crore';
+const NO_BUDGET_RANGE_HI = '25 lakh se 2 crore tak';
 const buildNoBudgetReply = (name, lang) => {
   const fn = isValidName(name) ? `${getFirstName(name)} Ji, ` : '';
   return lang === 'english'
-    ? `${fn}no problem! Whenever you are comfortable, share your budget and I will suggest the best options for you 😊`
-    : `${fn}koi baat nahi! Jab aap comfortable hon, budget bata dijiye, main aapko best options bata dunga 😊`;
+    ? `${fn}no problem 😊 We have properties ranging from ${NO_BUDGET_RANGE_EN}. If you share your budget, I can guide you better and suggest the best options for you.`
+    : `${fn}koi baat nahi 😊 Hamare paas ${NO_BUDGET_RANGE_HI} ki properties hain. Aap apna budget bata denge to main aapko sahi guidance de paungi.`;
 };
 
 // Budget ka jawab (number + lakh/cr) ya "nahi pata / baad me" pehchanne ke liye
 const BUDGET_ANSWER_RE = { test: (t) => !!extractBudget(t) };   // extractBudget jo pakad le wahi budget ka jawab hai (Roman / Devanagari, lakh / poore rupaye / range)
-const NO_BUDGET_RE = /\b(nahi|nhi|no|nope|na|pata\s*nahi|pta\s*nhi|nahi\s*pata|baad\s*(?:me|mein)|bad\s*me|later|not\s*sure|don'?t\s*know|dont\s*know|abhi\s*nahi|abhi\s*nhi|decide\s*nahi|soch\s*ke|sochna)\b/i;
+const NO_BUDGET_RE = /\b(dont\s*want\s*to\s*share|don'?t\s*want\s*to\s*share|do\s*not\s*want\s*to\s*share|prefer\s*not|rather\s*not|jo\s*bhi\s*best\s*ho|best\s*ho\s*wo|batana\s*(nahi|nhi)|(nahi|nhi)\s*batan\w*|share\s*(nahi|nhi)|no\s*budget|koi\s*budget\s*(nahi|nhi)|nahi|nhi|no|nope|na|pata\s*nahi|pta\s*nhi|nahi\s*pata|baad\s*(?:me|mein)|bad\s*me|later|not\s*sure|don'?t\s*know|dont\s*know|abhi\s*nahi|abhi\s*nhi|decide\s*nahi|soch\s*ke|sochna)\b/i;
 const BUDGET_ASK_RE = /(hisa?ab|according|suit|suggest|batao|bataye|bataiye|bataen|batayein|konsa|kaun\s*sa|kaunsa|options?|dikhao|हिसाब|बताये|बताएं|बताइये|बताओ|कौन|दिखा)/i;
 const budgetDeclined = new Map();   // phone -> true (ek baar range bata chuke, dobara nahi dohrayenge)
 
@@ -1491,7 +1506,7 @@ const qualifiedSet = new Set();     // jin leads ko Qualified mark kar diya
 const buildPurposeAsk = (lang) => lang === 'english'
   ? `Are you looking at this for your own use, or as an investment?`
   : `Aap ise khud rehne ke liye dekh rahe hain ya investment ke liye?`;
-const BUDGET_ASK_TAIL = /\s*(May I know your budget\?|Kya main aapka budget jaan sakta hu\?|What budget would you be comfortable with\?|Aapka comfortable budget kitna rahega\?)\s*$/;
+const BUDGET_ASK_TAIL = /\s*(May I know your budget\?|Kya main aapka budget jaan sakt[ai] hu\?|What budget would you be comfortable with\?|Aapka comfortable budget kitna rahega\?)\s*$/;
 // [QUALIFICATION RULE] Client kisi qualification sawaal ka jawab na de to agle jawab me wahi sawaal dobara (purpose pehle, phir budget).
 // Dono ke jawab mil jaye to aage ka flow (expert / site visit) chalta hai. Ek sawaal ko zyada se zyada QUAL_MAX_ASKS baar (loop nahi).
 const QUAL_MAX_ASKS = 3;
@@ -1616,7 +1631,7 @@ const buildPurposeReply = (purpose, lang) => {
 
 const buildNonTextReply = (lang) => lang === 'english'
   ? `Thank you for sharing! I can read text messages best, so could you please type your question? I'll be happy to help 🙏`
-  : `Shukriya ji! Main abhi text messages hi achhe se samajh pata hu, aap apna sawaal likh kar bhej dein, main turant help karta hu 🙏`;
+  : `Shukriya ji! Main abhi text messages hi achhe se samajh pati hu, aap apna sawaal likh kar bhej dein, main turant help karti hu 🙏`;
 
 // ════════════════════════════════════════════════
 // BDM / VISIT HELPERS
@@ -1641,7 +1656,7 @@ async function approveBDM(phoneNumber, state, lang, note) {
 async function startVisitFlow(phoneNumber, state, lang) {
   clearPending(phoneNumber);
   if (!state.currentProject) {
-    if (noIdeaActive(phoneNumber)) return R([lang === 'english' ? `Happy to arrange a visit 😊 Just tell me which type you prefer — flat, duplex or plot — and I will pick the right project for you.` : `Visit zaroor karwa denge 😊 Bas bataiye aapko flat, duplex ya plot me se kya chahiye, main sahi project suggest kar dunga.`]);
+    if (noIdeaActive(phoneNumber)) return R([lang === 'english' ? `Happy to arrange a visit 😊 Just tell me which type you prefer — flat, duplex or plot — and I will pick the right project for you.` : `Visit zaroor karwa denge 😊 Bas bataiye aapko flat, duplex ya plot me se kya chahiye, main sahi project suggest kar dungi.`]);
     setPending(phoneNumber, 'visit_project');
     return R([buildAskProjectForVisit(lang)]);
   }
@@ -1761,7 +1776,8 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
   const budget = extractBudget(receivedText);
   if (budget) state.budget = budget;
   const vp = volunteeredPurpose(receivedText);
-  if (vp && !purposeOf.get(phoneNumber)) { purposeOf.set(phoneNumber, vp); purposeAsked.set(phoneNumber, true); }
+  let purposeJustSet = false;
+  if (vp && !purposeOf.get(phoneNumber)) { purposeOf.set(phoneNumber, vp); purposeAsked.set(phoneNumber, true); purposeJustSet = true; }
   await saveState(state);
   syncLead(phoneNumber, state);
   maybeQualify(phoneNumber, state);
@@ -1800,7 +1816,7 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
     clearPending(phoneNumber);
     return R([lang === 'english'
       ? `Sure 😊 Whenever you are ready to visit, just let me know and I will arrange the site visit for you.`
-      : `Ji zaroor 😊 Jab bhi aap aana chahein, bas bata dijiye, main aapki site visit arrange kar dunga.`]);
+      : `Ji zaroor 😊 Jab bhi aap aana chahein, bas bata dijiye, main aapki site visit arrange kar dungi.`]);
   }
 
   // 1b2. [LANGUAGE MAANGI] client ne khud kaha "English me", "Hindi me baat karo" -> wahi language lock
@@ -1810,7 +1826,7 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
     langLock.set(phoneNumber, wantEnglish ? 'english' : 'hinglish');
     return R([wantEnglish
       ? `Sure 😊 We will continue in English. How can I help you?`
-      : `Ji zaroor 😊 Ab hum Hindi me baat karte hain. Bataiye, main kaise madad kar sakta hu?`]);
+      : `Ji zaroor 😊 Ab hum Hindi me baat karte hain. Bataiye, main kaise madad kar sakti hu?`]);
   }
 
   // 1b3. [CALL NAHI AAYA] client ne shikayat ki ("call nhi aaya / koi call nahi kiya") -> maafi + expert dobara jaldi call karenge (lead dobara expert request par)
@@ -2061,6 +2077,43 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
     return R([buildBudgetReply(lang, state.currentProject || (suggestedProjectData(phoneNumber) || {}).name)]);
   }
 
+  // 2c. [KOI BHI TYPE CHALEGA] "Not specific / Any property / Kuch bhi chalega / koi bhi" -> type dobara mat poochho; agla qualification sawaal (purpose, phir budget) poochho
+  // "Sabhi ka batado / show all" -> saare projects ek baar, phir qualification sawaal
+  // "I want to invest" (sirf purpose bataya) -> purpose maan ke seedha budget poochho
+  if (!getPending(phoneNumber) && !detectedProject && !detectPropertyType(receivedText) && !detectBHK(receivedText) && !/\?/.test(receivedText) &&
+    wordCount(receivedText) <= 8 && !isPriceQuery(receivedText) && !isLocationRequest(receivedText) && !isDetailsRequest(receivedText) &&
+    !isVisitRequest(receivedText) && !isDirectBDMRequest(receivedText) && !isPriceObjection(receivedText) && !isNegative(receivedText) &&
+    !['visit_pending', 'visit_scheduled', 'bdm_approved'].includes(state.stage) && !state.askingVisitDate && !state.askingVisitTime) {
+    const NO_PREF_RE = /\b(not\s*specific|no\s*(specific\s*)?(preference|choice|particular)|any\s*(property|type|kind|one)|anything|whatever|ku(?:ch|chh)\s*bhi|koi\s*bhi|sab\s*(chalega|theek|chal\s*jayega)|sabhi\s*chalega|all\s*(types?|are\s*fine|is\s*fine)|doesn'?t\s*matter|does\s*not\s*matter|farak\s*nahi|fark\s*nahi|open\s*to\s*(all|any))\b/i;
+    const SHOW_ALL_RE = /\b(sabhi|sab|saare|sare|sabka|all)\b/i;
+    const SHOW_VERB_RE = /\b(bata\s*do|batado|batao|btao|btado|bataiye|dikhao|dikha\s*do|dikhado|show|tell|list|options)\b/i;
+    const noPref = NO_PREF_RE.test(receivedText) && !/\bprojects?\b/i.test(receivedText);
+    const showAll = SHOW_ALL_RE.test(receivedText) && SHOW_VERB_RE.test(receivedText);
+    const en = lang === 'english';
+    const overview = () => Object.values(PROJECT_LOCATIONS).map((p) => `• *${p.name}* (${p.area}), ${p.type}`).join('\n');
+    if (noPref || showAll) {
+      console.log(noPref ? '➡️ Branch: koi bhi type chalega' : '➡️ Branch: sabhi projects batao');
+      if (!state.currentProject && !state.currentInterest) { state.currentInterest = 'Any type'; await saveState(state); syncLead(phoneNumber, state); }
+      const seenBefore = (noPrefAt.get(phoneNumber) || 0) > 0;
+      noPrefAt.set(phoneNumber, Date.now());
+      let body;
+      if (showAll) body = en ? `Sure 😊 Here is what we have:\n${overview()}` : `Zaroor 😊 Hamare paas ye projects hain:\n${overview()}`;
+      else if (seenBefore) body = en ? `Sure 😊` : `Theek hai 😊`;
+      else body = en ? `No problem at all 😊 We have flats, duplex, plots and commercial shops, you can decide later.` : `Koi baat nahi 😊 Hamare paas flats, duplex, plots aur commercial shops hain, aap baad me decide kar sakte hain.`;
+      if (!missingQual(phoneNumber, state)) {   // purpose aur budget dono pata -> ab project chunwao
+        return R([showAll ? `${body}\n\n${en ? 'Which one would you like to know about?' : 'Aap kis project ke baare me jaanna chahenge?'}`
+          : `${body}\n\n${en ? `Here is what we have:\n${overview()}\n\nWhich one would you like to know about?` : `Hamare paas ye projects hain:\n${overview()}\n\nAap kis project ke baare me jaanna chahenge?`}`]);
+      }
+      return R([qualifyReply(phoneNumber, state, lang, body)]);
+    }
+    if (purposeJustSet && vp) {   // sirf purpose bataya ("I want to invest") -> sahmati + budget
+      console.log(`➡️ Branch: sirf purpose bataya = ${vp}`);
+      const ack = buildPurposeReply(vp, lang).split('\n')[0];
+      if (!state.budget && !budgetDeclined.get(phoneNumber)) return R([`${ack}\n${askQual(phoneNumber, 'budget', lang)}`]);
+      return R([`${ack}\n${en ? 'What kind of property are you looking for, a flat, a duplex or a plot?' : 'Aap kis type ki property dekh rahe hain, flat, duplex ya plot?'}`]);
+    }
+  }
+
   // 3. Direct request for senior / call
   if ((isDirectBDMRequest(receivedText) || (isAskAndTell(receivedText) && !isPriceQuery(receivedText) && !isLocationRequest(receivedText) && !isDetailsRequest(receivedText))) && !state.bdmApproved) {
     console.log('➡️ Branch: direct BDM');
@@ -2203,9 +2256,9 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
       console.log('➡️ Branch: visit flow re-ask');
       return R([state.askingVisitDate
         ? (lang === 'english' ? `Sorry, I did not get that 🙏 Which day would you like to visit, tomorrow, day after, or a specific day like Sunday?`
-          : `Maaf kijiye, samajh nahi paya 🙏 Aap kaunsa din aana chahenge, kal, parso, ya koi specific din (jaise Sunday)?`)
+          : `Maaf kijiye, samajh nahi paayi 🙏 Aap kaunsa din aana chahenge, kal, parso, ya koi specific din (jaise Sunday)?`)
         : (lang === 'english' ? `Sorry, I did not get that 🙏 What time would you like to come? (9:30 AM to 6:30 PM)`
-          : `Maaf kijiye, samajh nahi paya 🙏 Aap kis time aana chahenge? (subah 9:30 se shaam 6:30 ke beech)`)]);
+          : `Maaf kijiye, samajh nahi paayi 🙏 Aap kis time aana chahenge? (subah 9:30 se shaam 6:30 ke beech)`)]);
     }
   }
   if (state.askingVisitTime) {
@@ -2619,8 +2672,8 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
 
     const wantsPhotos = /\b(photos?|pics?|pictures?|images?|tasveer)\b/i.test(receivedText);
     const text = wantsPhotos
-      ? (lang === 'english' ? `The photos and details of ${target.name} are in its brochure, sending it right away 📤` : `${target.name} ki photos aur details brochure me hain, abhi bhej raha hu 📤`)
-      : (lang === 'english' ? `Sending ${target.name} details right away 📤` : `${target.name} ki details bhej raha hu abhi 📤`);
+      ? (lang === 'english' ? `The photos and details of ${target.name} are in its brochure, sending it right away 📤` : `${target.name} ki photos aur details brochure me hain, abhi bhej rahi hu 📤`)
+      : (lang === 'english' ? `Sending ${target.name} details right away 📤` : `${target.name} ki details bhej rahi hu abhi 📤`);
     const after = media
       ? async () => {
         try { await sendDetailsAndAsk(phoneNumber, target.name, media, lang, io); }
@@ -2641,7 +2694,7 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
     }
     return R([lang === 'english'
       ? `${nameStr(state.name)}hello again! 😊 How can I help you today?`
-      : `${nameStr(state.name)}namaste! 😊 Bataiye, main aapki kya madad kar sakta hu?`]);
+      : `${nameStr(state.name)}namaste! 😊 Bataiye, main aapki kya madad kar sakti hu?`]);
   }
 
   // 10b. Client ne sirf project ka naam bola -> koi jaankari nahi, bas puchho kya jaanna hai
@@ -2826,7 +2879,7 @@ async function sendDetailsAndAsk(phoneNumber, projectName, media, lang, io, skip
 async function deliverReplies(phoneNumber, replies, io) {
   for (const rawReply of replies) {
     const isButtons = !!rawReply && typeof rawReply === 'object' && Array.isArray(rawReply.buttons);
-    const replyText = isButtons ? useClientWord(rawReply.text) : useClientWord(capFirst(rawReply));
+    const replyText = isButtons ? useClientWord(femalize(rawReply.text)) : useClientWord(capFirst(femalize(rawReply)));
     if (!replyText || !String(replyText).trim()) { console.log('⚠️ Empty reply skipped'); continue; }
 
     await wait(Math.min(humanDelayMs(replyText) || 1200, 3500));
@@ -2890,7 +2943,7 @@ async function runTestReset(phoneNumber, io) {
   gemQuestionCount.delete(phoneNumber);
   topicsSeen.delete(phoneNumber);
   altAsked.delete(phoneNumber);   // test reset ke baad alternate number dobara poochha jaye
-  qualAsks.delete(phoneNumber); purposeOf.delete(phoneNumber); purposeAsked.delete(phoneNumber);   // qualification sawaal dobara shuru
+  qualAsks.delete(phoneNumber); purposeOf.delete(phoneNumber); purposeAsked.delete(phoneNumber); noPrefAt.delete(phoneNumber);   // qualification sawaal dobara shuru
   flowInfoMsgs.delete(phoneNumber);
   budgetAcked.delete(phoneNumber);
   flowAskedAt.delete(phoneNumber);
@@ -3145,6 +3198,7 @@ async function applyDeliveryStatus(st, io, retry = true) {
 // ════════════════════════════════════════════════
 // WEBHOOK
 // ════════════════════════════════════════════════
+exports._femalize = femalize;
 exports.handleWebhook = async (req, res) => {
   if (req.method === 'GET') {
     const mode = req.query['hub.mode'];
