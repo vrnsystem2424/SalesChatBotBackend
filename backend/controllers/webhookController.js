@@ -369,7 +369,7 @@ const isAskAndTell = (t) => /\b(p(?:u|oo|o)n?ch+h?\s*(ke|k|kar|kr)\s*(bata\w*|bt
 
 const isLocationRequest = (t) =>
   /\b(location|address|map|kahan|kahaan|kidhar|where|direction|directions|locate|located)\b/i.test(t) ||
-  /\bpata\b(?!\s*(nhi|nahi))/i.test(t) ||
+  /(?<!\b(?:nahi|nhi|nai|na|ni)\s)\bpata\b(?!\s*(nhi|nahi))/i.test(t) ||
   /(लोकेशन|एड्रेस|कहां|कहाँ|कहा\s*है|मैप)/.test(t) || /(?:^|\s)पता(?!\s*(नहीं|नही))(?:\s|$)/.test(t);   // Devanagari ke liye \b kaam nahi karta
 
 // Client hamare office ke baare me puchhe (kisi bhi project ki baat ke beech me bhi) -> hamesha office ka address + map
@@ -1196,20 +1196,20 @@ function buildWelcomeMessage(name, lang, greetingText) {
   const hello = `${g}${fn ? ` ${fn} Ji` : ''} 👋`;
   if (lang === 'english') {
     return `${hello}
-I'm Priya, Property Advisor from Signature Group.
+I'm Priya, Property Advisor from *Signature Group*.
 
-We have been active in the real estate industry for the last 37 years, operating across 3 states and 10 cities. We have successfully delivered 7,487+ properties, covering a total area of 3.33 crore sq. ft on time. Our 37 years of experience help you make the right property decision with confidence.
+We have been active in the real estate industry for the last *37 years*, operating across *3 states* and *10 cities*. We have successfully delivered *7,487+ properties*, covering a total area of *3.33 crore sq. ft* on time. Our 37 years of experience help you make the right property decision with confidence.
 
-To assist you better, may I know what you are looking for?
-(e.g., Flats (2, 3 or 4 BHK), Duplex, Pent House, Plots, Commercial Shops, or something else?)`;
+To assist you better, may I know *what you are looking for*?
+(e.g., *Flats* (2, 3 or 4 BHK), *Duplex*, *Pent House*, *Plots*, *Commercial Shops*, or something else?)`;
   }
   return `${hello}
-Main Priya hu, Signature Group se Property Advisor.
+Main Priya hu, *Signature Group* se Property Advisor.
 
-Hum pichhle 37 saal se real estate me hain, 3 states aur 10 cities me. Humne 7,487+ properties time par deliver ki hain, jo kul 3.33 crore sq. ft me hain. Hamare 37 saal ke experience se aap property ka sahi faisla bharose ke saath le sakte hain.
+Hum pichhle *37 saal* se real estate me hain, *3 states* aur *10 cities* me. Humne *7,487 properties* time par deliver ki hain, jo kul *3.33 crore sq. ft* me hain. Hamare 37 saal ke experience se aap property ka sahi faisla bharose ke saath le sakte hain.
 
-Aapki behtar madad ke liye bataiye, aap kya dekh rahe hain?
-(jaise Flat (2, 3 ya 4 BHK), Duplex, Pent House, Plot, Commercial Shop, ya kuch aur?)`;
+Aapki behtar madad ke liye bataiye, *aap kya dekh rahe hain*?
+(jaise *Flat* (2, 3 ya 4 BHK), *Duplex*, *Pent House*, *Plot*, *Commercial Shop*, ya kuch aur?)`;
 }
 // ════════════════════════════════════════════════
 // REPLY BUILDERS
@@ -1492,25 +1492,71 @@ const buildPurposeAsk = (lang) => lang === 'english'
   ? `Are you looking at this for your own use, or as an investment?`
   : `Aap ise khud rehne ke liye dekh rahe hain ya investment ke liye?`;
 const BUDGET_ASK_TAIL = /\s*(May I know your budget\?|Kya main aapka budget jaan sakta hu\?|What budget would you be comfortable with\?|Aapka comfortable budget kitna rahega\?)\s*$/;
-// Reply ke aakhir ka sawaal tay karo: purpose pata nahi -> purpose; purpose pata par budget nahi -> budget; dono pata -> koi sawaal nahi.
+// [QUALIFICATION RULE] Client kisi qualification sawaal ka jawab na de to agle jawab me wahi sawaal dobara (purpose pehle, phir budget).
+// Dono ke jawab mil jaye to aage ka flow (expert / site visit) chalta hai. Ek sawaal ko zyada se zyada QUAL_MAX_ASKS baar (loop nahi).
+const QUAL_MAX_ASKS = 3;
+const qualAsks = new Map();   // phone -> { purpose: n, budget: n }
+function missingQual(phoneNumber, state) {
+  if (!ASK_PURPOSE) return null;
+  const a = qualAsks.get(phoneNumber) || {};
+  if (!purposeOf.get(phoneNumber) && (a.purpose || 0) < QUAL_MAX_ASKS) return 'purpose';
+  if (!state.budget && !budgetDeclined.get(phoneNumber) && (a.budget || 0) < QUAL_MAX_ASKS) return 'budget';
+  return null;
+}
+function askQual(phoneNumber, kind, lang) {
+  const a = qualAsks.get(phoneNumber) || {};
+  const again = (a[kind] || 0) > 0;   // pehle puchha ja chuka hai -> thode alag shabd
+  a[kind] = (a[kind] || 0) + 1;
+  qualAsks.set(phoneNumber, a);
+  setPending(phoneNumber, kind);
+  const en = lang === 'english';
+  if (kind === 'purpose') {
+    purposeAsked.set(phoneNumber, true);
+    return again
+      ? (en ? `To suggest the best option for you, is this for your own use or as an investment?` : `Aapko sahi option batane ke liye, aap ise khud rehne ke liye dekh rahe hain ya investment ke liye?`)
+      : buildPurposeAsk(lang);
+  }
+  return again
+    ? (en ? `To suggest the right options, what budget would you be comfortable with?` : `Sahi options batane ke liye, aapka comfortable budget kitna rahega?`)
+    : (en ? 'What budget would you be comfortable with?' : 'Aapka comfortable budget kitna rahega?');
+}
 function qualifyReply(phoneNumber, state, lang, text, opts = {}) {
   let body = String(text || '').replace(BUDGET_ASK_TAIL, '').trim();
-  if (ASK_PURPOSE && !purposeOf.get(phoneNumber) && !purposeAsked.get(phoneNumber)) {
-    purposeAsked.set(phoneNumber, true);
-    setPending(phoneNumber, 'purpose');
-    return `${body}\n\n${buildPurposeAsk(lang)}`;
-  }
-  if (opts.typeReply && !state.budget) {   // property type bataya gaya -> budget
-    setPending(phoneNumber, 'budget');
-    return `${body}\n\n${lang === 'english' ? 'What budget would you be comfortable with?' : 'Aapka comfortable budget kitna rahega?'}`;
-  }
-  // price / location bataya gaya -> expert se connect ya site visit ka sawaal
   if (['visit_pending', 'visit_scheduled', 'bdm_approved'].includes(state.stage)) return body;
+  const miss = missingQual(phoneNumber, state);
+  if (miss) return `${body}\n\n${askQual(phoneNumber, miss, lang)}`;
+  // purpose + budget dono mil gaye (ya client ne dena nahi chaha) -> expert connect ya site visit ka sawaal
   const lastAsk = flowAskedAt.get(phoneNumber);
   if (lastAsk && Date.now() - lastAsk < 3 * 60 * 1000) return body;   // yahi sawaal abhi 3 minute pehle puchha tha, dobara nahi
   setPending(phoneNumber, 'expert_or_visit');
   flowAskedAt.set(phoneNumber, Date.now());
   return `${body}\n\n${visitQuestion(lang)}`;
+}
+// Jin replies ne qualifyReply use nahi kiya (project ka naam, budget ka shukriya, Gemini ka jawab...) unke aakhir me bhi bacha hua qualification sawaal jodta hai
+const SOFT_Q_RE = /(what would you like to know|what else would you like|jaanna chahenge|would you like to know about|connect you with our expert|connect karwa du|schedule a site visit|site visit schedule|which of our projects|budget)/i;
+async function applyQualification(phoneNumber, text, result, lang) {
+  if (!ASK_PURPOSE || !result || !Array.isArray(result.replies) || !result.replies.length || result.after) return;
+  if (isRude(text) || isNegative(text) || ACK_RE.test(norm(text)) || isDirectBDMRequest(text) || isVisitRequest(text)) return;
+  const state = await getUserState(phoneNumber).catch(() => null);
+  if (!state || !(state.currentProject || state.currentInterest)) return;   // abhi client ne kuch chuna hi nahi
+  if (['visit_pending', 'visit_scheduled', 'bdm_approved'].includes(state.stage) || state.askingVisitDate || state.askingVisitTime) return;
+  const pend = getPending(phoneNumber);
+  if (pend && pend.type !== 'expert_or_visit') return;   // reply khud koi zaruri sawaal pooch raha hai (purpose / budget / kaunsa project...)
+  const miss = missingQual(phoneNumber, state);
+  if (!miss) return;
+  const last = result.replies[result.replies.length - 1];
+  if (typeof last !== 'string' || !last.trim()) return;
+  const lines = last.trim().split('\n');
+  const sents = lines[lines.length - 1].split(/(?<=[.!?])\s+/);
+  const lastS = sents[sents.length - 1];
+  if (/\?\s*$/.test(lastS)) {
+    if (!SOFT_Q_RE.test(lastS)) return;   // koi zaruri sawaal hai, usse mat hatao
+    sents.pop();
+    lines[lines.length - 1] = sents.join(' ').trim();
+  }
+  const body = lines.filter((l, i) => l.trim() || i < lines.length - 1).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  result.replies[result.replies.length - 1] = `${body}${body ? '\n\n' : ''}${askQual(phoneNumber, miss, lang)}`;
+  console.log(`➡️ Qualification: ${miss} sawaal dobara`);
 }
 // Client ne khud hi bata diya ("investment ke liye plot chahiye") -> purpose pakad lo
 function volunteeredPurpose(text) {
@@ -1910,11 +1956,22 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
       clearPending(phoneNumber);
       const isQuestion = /\?/.test(receivedText) || BUDGET_ASK_RE.test(receivedText) || isPriceQuery(receivedText) || isLocationRequest(receivedText) ||
         isDetailsRequest(receivedText) || isOfficeRequest(receivedText) || isInventoryDetailQuery(receivedText);
+      const pv0 = !isQuestion && !BUDGET_ANSWER_RE.test(receivedText) && !purposeOf.get(phoneNumber) ? detectPurposeAnswer(receivedText) : null;
+      if (pv0) {   // budget poochha tha, client ne purpose bata diya -> purpose le lo, budget dobara poocho
+        console.log(`➡️ Branch: budget pending, purpose answered = ${pv0}`);
+        purposeOf.set(phoneNumber, pv0); syncLead(phoneNumber, state); maybeQualify(phoneNumber, state);
+        setPending(phoneNumber, 'budget');
+        return R([buildPurposeReply(pv0, lang)]);
+      }
       if (!isQuestion && BUDGET_ANSWER_RE.test(receivedText)) {
         console.log('➡️ Branch: budget answered');
         budgetDeclined.delete(phoneNumber);
         budgetAcked.set(phoneNumber, true);
         return R([buildBudgetReply(lang, state.currentProject || (suggestedProjectData(phoneNumber) || {}).name)]);
+      }
+      if (!isQuestion && isAffirmative(receivedText)) {   // sirf "Yes / Haan" -> budget dobara
+        console.log('➡️ Branch: budget ka sawaal, client ne sirf yes bola');
+        return R([`${lang === 'english' ? 'Great 😊 ' : 'Ji 😊 '}${askQual(phoneNumber, 'budget', lang)}`]);
       }
       if (!isQuestion && !/\d/.test(receivedText) && wordCount(receivedText) <= 8 && NO_BUDGET_RE.test(receivedText)) {
         if (!budgetDeclined.get(phoneNumber)) {
@@ -1940,6 +1997,17 @@ async function processMessage(phoneNumber, userName, receivedText, io, opts = {}
         console.log(`➡️ Branch: purpose answered = ${purpose}`);
         setPending(phoneNumber, 'budget');   // ab agla jawab budget ka hoga
         return R([buildPurposeReply(purpose, lang)]);
+      }
+      if (!isQuestion && !purpose && wordCount(receivedText) <= 6 && (NO_BUDGET_RE.test(receivedText) || NO_IDEA_RE.test(receivedText)) && !isAffirmative(receivedText)) {   // "pata nahi / not sure / nahi" -> purpose ko jawab maan lo, dobara nahi poochna, agle sawaal par jao
+        console.log('➡️ Branch: purpose pata nahi -> aage');
+        const qa = qualAsks.get(phoneNumber) || {}; qa.purpose = QUAL_MAX_ASKS; qualAsks.set(phoneNumber, qa);
+        const okLine = lang === 'english' ? `No problem 😊` : `Koi baat nahi 😊`;
+        if (!state.budget && !budgetDeclined.get(phoneNumber)) return R([`${okLine} ${askQual(phoneNumber, 'budget', lang)}`]);
+        return R([lang === 'english' ? `${okLine} What would you like to know, size, price or location?` : `${okLine} Aap kya jaanna chahenge, size, price ya location?`]);
+      }
+      if (!isQuestion && !purpose && isAffirmative(receivedText)) {   // sirf "Yes / Haan" -> sawaal dobara
+        console.log('➡️ Branch: purpose ka sawaal, client ne sirf yes bola');
+        return R([`${lang === 'english' ? 'Great 😊 ' : 'Ji 😊 '}${askQual(phoneNumber, 'purpose', lang)}`]);
       }
       // purpose jawab nahi tha (koi sawaal/aur baat) -> normal flow
     }
@@ -2822,6 +2890,7 @@ async function runTestReset(phoneNumber, io) {
   gemQuestionCount.delete(phoneNumber);
   topicsSeen.delete(phoneNumber);
   altAsked.delete(phoneNumber);   // test reset ke baad alternate number dobara poochha jaye
+  qualAsks.delete(phoneNumber); purposeOf.delete(phoneNumber); purposeAsked.delete(phoneNumber);   // qualification sawaal dobara shuru
   flowInfoMsgs.delete(phoneNumber);
   budgetAcked.delete(phoneNumber);
   flowAskedAt.delete(phoneNumber);
@@ -2974,6 +3043,8 @@ async function runPipeline(phoneNumber, userName, receivedText, io, opts) {
     setPending(phoneNumber, 'bdm');
   }
 
+  try { await applyQualification(phoneNumber, receivedText, result, langLock.get(phoneNumber) || 'hinglish'); }
+  catch (e) { console.error('Qualification error:', e.message); }
   try { await applyFlowAsk(phoneNumber, receivedText, result, langLock.get(phoneNumber) || 'hinglish'); }
   catch (e) { console.error('Flow ask error:', e.message); }
   await deliverReplies(phoneNumber, result.replies, io);
